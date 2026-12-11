@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+Resultados/
+.pytest_cache/
+# dados reais da empresa nunca vão para o repositório
+*.xlsx
+*.pdf
+*.csv
+*.xls
+!tests/**
+
+__pycache__/
+*.pyc

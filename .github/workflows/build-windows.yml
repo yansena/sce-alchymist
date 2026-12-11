@@ -1,0 +1,42 @@
+name: Build conciliador.exe (Windows)
+
+on:
+  push:
+    branches: ["**"]
+    paths: ["conciliador/**", "tests/**", "run_conciliador.py", "requirements*.txt", ".github/workflows/build-windows.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Dependências
+        run: python -m pip install -r requirements-dev.txt
+      - name: Testes
+        run: python -m pytest -q tests
+      - name: Gerar executável
+        run: >
+          python -m PyInstaller --noconfirm --clean --onefile --console --name conciliador
+          --collect-all pdfplumber --collect-all pdfminer --collect-all pypdfium2 run_conciliador.py
+      - name: Teste de fumaça do .exe (dados sintéticos, inclui leitura de PDF)
+        shell: pwsh
+        run: |
+          python tests/amostra.py amostra --pdf
+          .\dist\conciliador.exe --versao
+          .\dist\conciliador.exe --opcao todas --sem-pausa --saida saida `
+            amostra\vendas.xls amostra\rec.csv amostra\extrato_asa.pdf amostra\extrato_pix.csv
+          if ($LASTEXITCODE -ne 0) { throw "conciliador.exe falhou" }
+          if (-not (Get-ChildItem saida\Conciliacao_todas_*.xlsx)) { throw "relatório não foi gerado" }
+      - name: Empacotar
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force pacote | Out-Null
+          Copy-Item dist\conciliador.exe, config.exemplo.json, LEIA-ME.md pacote\
+      - uses: actions/upload-artifact@v4
+        with:
+          name: conciliador-windows
+          path: pacote/*
