@@ -9,7 +9,7 @@ import sys
 
 from . import __version__, config, engine as E, report
 from .parsers.extrato import eh_extrato, ler_extrato
-from .parsers.safra import eh_safra, ler_safra
+from .parsers.safra import eh_safra, faltando, ler_safra, parece_safra
 from .parsers.varejo import eh_varejo, ler_varejo
 from .util import brl, fmt_data
 
@@ -78,6 +78,8 @@ def coletar(caminhos_iniciais: list[str], direto: bool = False) -> dict:
             t = detectar_tipo(p)
             if t is None:
                 print(c(f"  [X] Não reconheci o arquivo: {os.path.basename(p)}", "vermelho"))
+                if parece_safra(p):
+                    print(c("      Parece o relatório do Safra, mas faltam as colunas: " + ", ".join(faltando(p)), "amarelo"))
             elif t == "extrato":
                 if p not in slots["extratos"]:
                     slots["extratos"].append(p)

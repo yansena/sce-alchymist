@@ -29,6 +29,11 @@ class Transacao:
     conta: str
     duplicada: bool = False
     status_pagto: str = ""
+    liquido_parcela: float | None = None  # layout completo do Safra (líquido antes do gravame)
+    negociacao: str = ""  # ex.: Gravamado
+    banco: str = ""
+    parcela: str = ""
+    total_parcelas: int = 0
 
 
 @dataclass

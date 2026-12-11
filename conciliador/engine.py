@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from itertools import combinations
 
 from .models import Extrato, Lancamento, LinhaVF, Transacao
+from .parsers.safra import remover_complementares
 from .util import brl, conta_compativel, fmt_data, sem_acentos
 
 CATEGORIAS = ("credito", "debito", "pix")
@@ -117,7 +118,7 @@ def remover_duplicados(trans: list[Transacao]) -> tuple[list[Transacao], list[Tr
     vistos: set = set()
     boas, dups = [], []
     for t in trans:
-        k = (t.data_venda, t.data_pagto, t.nsu, t.produto, t.modalidade, t.bruto, t.taxa_pct, t.liquido, t.conta)
+        k = (t.data_venda, t.data_pagto, t.nsu, t.produto, t.modalidade, t.parcela, t.bruto, t.taxa_pct, t.liquido, t.conta)
         if k in vistos:
             t.duplicada = True
             dups.append(t)
@@ -258,11 +259,19 @@ def _cobertura(datas: set[dt.date], lacuna: int) -> list[tuple[dt.date, dt.date]
 def conciliar(opcao: str, vf: list[LinhaVF], trans_brutas: list[Transacao], extratos: list[Extrato], cfg: dict) -> Resultado:
     cats = list(CATEGORIAS) if opcao == "todas" else [opcao]
     mapear_vf(vf, cfg)
+    trans_brutas, n_compl = remover_complementares(trans_brutas)
     if cfg["remover_duplicados"]:
         trans, dups = remover_duplicados(trans_brutas)
     else:
         trans, dups = list(trans_brutas), []
     alertas: list[str] = []
+    grav = [t for t in trans if t.negociacao.lower().startswith("gravad") and t.categoria in cats]
+    if grav:
+        alertas.append(f"Safra: {len(grav)} parcela(s) com gravame, {brl(sum(t.liquido for t in grav))} pagos na conta do gravame "
+                       f"({', '.join(sorted({t.conta for t in grav}))}); a parte livre vem em outra linha/conta do mesmo NSU.")
+    parc = [t for t in trans if t.total_parcelas > 1 and t.categoria in cats]
+    if parc:
+        alertas.append(f"Safra: {len(parc)} parcela(s) de vendas parceladas — a comparação por dia de venda só enxerga as parcelas pagas no período.")
     dups_sel = [t for t in dups if t.categoria in cats]
     if dups_sel:
         alertas.append(f"Safra: {len(dups_sel)} linha(s) 100% idênticas removidas (somavam {brl(sum(t.liquido for t in dups_sel))} líquidos).")
@@ -275,7 +284,7 @@ def conciliar(opcao: str, vf: list[LinhaVF], trans_brutas: list[Transacao], extr
 
     # taxas
     anomalias = []
-    zerados = [t for t in trans if t.categoria in cats and t.liquido <= cfg["tolerancia_taxa"] and t.bruto > cfg["tolerancia_taxa"]]
+    zerados = [t for t in trans if t.categoria in cats and t.liquido < 0.005 and t.bruto > cfg["tolerancia_taxa"]]
     if zerados:
         por_conta = sorted({t.conta for t in zerados})
         alertas.append(f"Safra: {len(zerados)} transação(ões) com valor recebido ZERADO (venda bruta de {brl(sum(t.bruto for t in zerados))}; "
@@ -292,12 +301,13 @@ def conciliar(opcao: str, vf: list[LinhaVF], trans_brutas: list[Transacao], extr
                 if qtd / len(ts) >= 0.9:
                     anomalias += [t for t in ts if abs(round(t.bruto - t.liquido, 2) - moda) > cfg["tolerancia_taxa"]]
                     pct = ts[0].taxa_pct
-                    if abs(moda - ts[0].bruto * pct / 100) > cfg["tolerancia_taxa"] and len({t.taxa_pct for t in ts}) == 1:
+                    if all(t.liquido_parcela is None for t in ts) and abs(moda - ts[0].bruto * pct / 100) > cfg["tolerancia_taxa"] and len({t.taxa_pct for t in ts}) == 1:
                         alertas.append(f"Pix: o desconto real é fixo de {brl(moda)} por transação, mas o relatório informa taxa de {pct}% (fica só como aviso).")
                 else:
                     anomalias += ts
         else:
-            anomalias += [t for t in ts if abs(round(t.bruto * (1 - t.taxa_pct / 100), 2) - t.liquido) > cfg["tolerancia_taxa"]]
+            anomalias += [t for t in ts if t.bruto > 0 and abs(round(t.bruto * (1 - t.taxa_pct / 100), 2)
+                                                               - (t.liquido_parcela if t.liquido_parcela is not None else t.liquido)) > cfg["tolerancia_taxa"]]
     if anomalias:
         alertas.append(f"Safra: {len(anomalias)} transação(ões) com líquido diferente do bruto menos a taxa informada.")
 
@@ -321,7 +331,7 @@ def conciliar(opcao: str, vf: list[LinhaVF], trans_brutas: list[Transacao], extr
 
         def preparar(grupos: list[Grupo]) -> None:
             for g in grupos:
-                if g.esperado <= _tol([g], cfg):
+                if g.esperado < 0.005:
                     g.status, g.obs = ZERADO, f"venda bruta {brl(g.bruto)} com valor recebido zerado"
                 elif contas_ext and not all(any(conta_compativel(ct, ce) for ce in contas_ext) for ct in g.contas):
                     g.status, g.obs = SEM_EXTRATO, "conta de recebimento: " + ", ".join(sorted(g.contas))

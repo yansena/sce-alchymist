@@ -3,7 +3,7 @@
 Programa de linha de comando (cmd) para Windows. Cruza, por dia:
 
 1. **Relatório de Vendas** (Varejo Fácil — "Resumo de Vendas", por formato de pagamento)
-2. **Recebimento de Cartões / Pix** (Safra — CSV)
+2. **Recebimento de Cartões / Pix** (Safra — CSV, layout simples ou completo com `NumeroConta`/gravame)
 3. **Extrato bancário** (PDF do ASA já validado; também lê OFX e CSV/XLSX)
 
 e responde: *a venda foi feita? a operadora processou? o banco recebeu o valor correto?*

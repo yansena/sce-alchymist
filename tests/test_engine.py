@@ -88,3 +88,37 @@ def test_recebimento_zerado_vira_alerta(cenario, tmp_path):
 def test_dia_fora_do_periodo_do_safra_nao_conta(cenario):
     r = rodar(cenario, "debito", [cenario["ext"]])
     assert all(d.status_venda in (E.V_OK, E.V_FORA, E.V_FORA_VF, E.V_DIF) for d in r.categorias["debito"].dias)
+
+
+def test_layout_completo_do_safra_com_gravame(tmp_path):
+    cab = ("Tipo;EcCentralizador;EcOrigem;Terminal;DataVenda;HoraVenda;DataPrevista;DataPagamento;NSU;Produto;Modalidade;TipoCaptura;NumeroParcela;"
+           "TotalParcelas;NumeroCartao;ValorTotalVenda;ValorBrutoParcela;TaxaAdmPercentual;ValorTaxaAdmParcela;TarifaAntiFraudeParcela;"
+           "ValorLiquidoParcela;StatusParcela;TaxaAntecipacaoParcela;ValorRecebido;NumeroOperacaoPagamento;TipoOperacaoPagamento;CodigoAutorizacao;"
+           "NumeroContratoGarantia;SequenciaContratoGarantia;TipoNegociacao;ValorNegociacao;Banco;TipoConta;Agencia;NumeroConta;CartaoEstrangeiro;"
+           "DiasFloating;DataLiberacaoSaldo")
+
+    def lin(dv, nsu, prod, modal, bruto_p, taxa, liq_p, recebido, neg, conta, banco):
+        return (f"2;1;1;1;{dv};10:00:00;10/12/2026;10/12/2026;{nsu};{prod};{modal};Chip;1;1;;259,60;{bruto_p};{taxa};-1,00;0,00;{liq_p};Paga;0,00;"
+                f"{recebido};491;PagamentoNormal;'1;;;{neg};0,00;{banco};CONTA CORRENTE;1;{conta};NAO;0;10/12/2026")
+
+    linhas = [cab,
+              lin("09/11/2026", "17845442166", "Elo", "Crédito à vista", "259,60", "2,29", "253,66", "241,07", "Gravamado", "6000023184", "0594"),
+              lin("09/11/2026", "17845442166", "Elo", "Crédito à vista", "0,00", "2,29", "0,00", "12,59", "", "5878181", "0422"),   # parte livre
+              lin("09/12/2026", "17908573046", "Mastercard", "Débito", "109,89", "0,69", "109,13", "109,13", "Gravamado", "6000023184", "0594"),
+              lin("09/12/2026", "17908573046", "Mastercard", "Débito", "0,00", "0,69", "0,00", "0,00", "", "23184", "0594"),      # complemento zerado
+              lin("09/12/2026", "17908097337", "Mastercard", "Débito Pré-pago", "0,01", "0,69", "0,0099", "0,01", "Gravamado", "6000023184", "0594"),
+              ""]
+    p = tmp_path / "completo.csv"
+    p.write_bytes("\r\n".join(linhas).encode("cp1252"))
+    ext = tmp_path / "e.csv"
+    ext.write_text("Data;Descrição;Valor\n10/12/2026;Cred Liq Cart Credito;241,07\n10/12/2026;Cred Liq Cart Debito - SAFRA;109,13\n10/12/2026;Cred Liq Cart Debito - SAFRA;0,01\n", encoding="utf-8")
+    from conciliador.parsers.safra import eh_safra
+    assert eh_safra(str(p))
+    vf = tmp_path / "v.xls"
+    from amostra import gravar_vf
+    gravar_vf(str(vf), {dt.date(2026, 12, 9): {"006 - MASTER DEBITO": 109.89}})
+    r = E.conciliar("todas", ler_varejo(str(vf)), ler_safra(str(p)), [ler_extrato(str(ext))], carregar("/inexistente"))
+    assert len(r.transacoes) == 4  # o complemento zerado saiu; a parte livre (R$ 12,59) fica
+    assert not any(g.status == E.ZERADO for rc in r.categorias.values() for g in rc.grupos)
+    assert sum(1 for rc in r.categorias.values() for g in rc.grupos if g.status == E.OK) == 3  # crédito 241,07 + débito 109,13 + 0,01
+    assert r.categorias["debito"].dias[-1].status_venda == E.V_OK
