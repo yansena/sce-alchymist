@@ -73,18 +73,18 @@ def coletar(caminhos_iniciais: list[str], direto: bool = False) -> dict:
         for p in caminhos:
             p = os.path.abspath(os.path.expanduser(p))
             if not os.path.isfile(p):
-                print(c(f"  ✗ Arquivo não encontrado: {p}", "vermelho"))
+                print(c(f"  [X] Arquivo não encontrado: {p}", "vermelho"))
                 continue
             t = detectar_tipo(p)
             if t is None:
-                print(c(f"  ✗ Não reconheci o arquivo: {os.path.basename(p)}", "vermelho"))
+                print(c(f"  [X] Não reconheci o arquivo: {os.path.basename(p)}", "vermelho"))
             elif t == "extrato":
                 if p not in slots["extratos"]:
                     slots["extratos"].append(p)
-                print(c(f"  ✓ Extrato bancário: {os.path.basename(p)}", "verde"))
+                print(c(f"  [OK] Extrato bancário: {os.path.basename(p)}", "verde"))
             else:
                 slots[t] = p
-                print(c(f"  ✓ {nomes[t]}: {os.path.basename(p)}", "verde"))
+                print(c(f"  [OK] {nomes[t]}: {os.path.basename(p)}", "verde"))
 
     def painel() -> None:
         print()
@@ -186,6 +186,11 @@ def processar(opcao: str, arqs: dict, cfg: dict, saida: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for f in (sys.stdout, sys.stderr):
+        try:
+            f.reconfigure(errors="replace")
+        except Exception:
+            pass
     _ansi()
     ap = argparse.ArgumentParser(prog="conciliador", description="Conciliação Varejo Fácil x Safra x Banco")
     ap.add_argument("arquivos", nargs="*", help="arquivos (também aceita arrastar sobre o .exe)")
