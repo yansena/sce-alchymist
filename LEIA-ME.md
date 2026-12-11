@@ -59,3 +59,12 @@ build_exe.bat          # gera dist\conciliador.exe (Windows)
 ```
 O GitHub Actions (`.github/workflows/build-windows.yml`) também gera o `.exe`, roda um teste de fumaça com ele e publica
 o artefato `conciliador-windows`.
+
+## Publicar uma nova versão (Release)
+
+```
+git tag v1.0.1
+git push origin v1.0.1
+```
+O GitHub Actions gera o `.exe`, testa e cria a Release "Conciliador v1.0.1" com o `.zip` e o `conciliador.exe`
+(aba **Releases** do repositório). Sem expiração, ao contrário dos artefatos do Actions.

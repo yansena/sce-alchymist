@@ -3,8 +3,12 @@ name: Build conciliador.exe (Windows)
 on:
   push:
     branches: ["**"]
+    tags: ["v*"]  # ao criar uma tag v1.2.3, publica também uma Release
     paths: ["conciliador/**", "tests/**", "run_conciliador.py", "requirements*.txt", ".github/workflows/build-windows.yml"]
   workflow_dispatch:
+
+permissions:
+  contents: write  # necessário para criar a Release
 
 jobs:
   build:
@@ -36,6 +40,15 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force pacote | Out-Null
           Copy-Item dist\conciliador.exe, config.exemplo.json, LEIA-ME.md pacote\
+      - name: Publicar Release (só em tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Compress-Archive -Path pacote\* -DestinationPath "conciliador-windows-${{ github.ref_name }}.zip"
+          gh release create "${{ github.ref_name }}" "conciliador-windows-${{ github.ref_name }}.zip" pacote\conciliador.exe `
+            --title "Conciliador ${{ github.ref_name }}" --generate-notes
       - uses: actions/upload-artifact@v4
         with:
           name: conciliador-windows
