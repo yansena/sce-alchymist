@@ -2,13 +2,18 @@ name: Build conciliador.exe (Windows)
 
 on:
   push:
-    branches: ["**"]
-    tags: ["v*"]  # ao criar uma tag v1.2.3, publica também uma Release
-    paths: ["conciliador/**", "tests/**", "run_conciliador.py", "requirements*.txt", ".github/workflows/build-windows.yml"]
+    branches-ignore: [main]  # na main quem builda é o release.yml
+    paths: ["conciliador/**", "tests/**", "tools/**", "run_conciliador.py", "requirements*.txt", ".github/workflows/build-windows.yml"]
   workflow_dispatch:
+  workflow_call:  # chamado pelo release.yml, que informa a versão a carimbar no .exe
+    inputs:
+      versao:
+        type: string
+        required: false
+        default: ""
 
 permissions:
-  contents: write  # necessário para criar a Release
+  contents: read
 
 jobs:
   build:
@@ -18,6 +23,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Carimbar versão no código (só em release)
+        if: inputs.versao != ''
+        shell: pwsh
+        run: |
+          (Get-Content conciliador/__init__.py -Raw) -replace '__version__ = ".*"', '__version__ = "${{ inputs.versao }}"' | Set-Content conciliador/__init__.py -NoNewline
+          python -c "import conciliador; print('versão carimbada:', conciliador.__version__)"
       - name: Dependências
         run: python -m pip install -r requirements-dev.txt
       - name: Testes
@@ -31,7 +42,9 @@ jobs:
         shell: pwsh
         run: |
           python tests/amostra.py amostra --pdf
-          .\dist\conciliador.exe --versao
+          $ver = (.\dist\conciliador.exe --versao | Out-String).Trim()
+          Write-Host "versão do .exe: $ver"
+          if ('${{ inputs.versao }}' -ne '' -and $ver -ne '${{ inputs.versao }}') { throw "versão do .exe ($ver) difere da release (${{ inputs.versao }})" }
           $base = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Conciliador'
           $lnk  = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Conciliador.lnk'
           if (Test-Path $base) { Remove-Item -Recurse -Force $base }
@@ -63,15 +76,6 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force pacote | Out-Null
           Copy-Item dist\conciliador.exe, config.exemplo.json, LEIA-ME.md pacote\
-      - name: Publicar Release (só em tags v*)
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          Compress-Archive -Path pacote\* -DestinationPath "conciliador-windows-${{ github.ref_name }}.zip"
-          gh release create "${{ github.ref_name }}" "conciliador-windows-${{ github.ref_name }}.zip" pacote\conciliador.exe `
-            --title "Conciliador ${{ github.ref_name }}" --generate-notes
       - uses: actions/upload-artifact@v4
         with:
           name: conciliador-windows
