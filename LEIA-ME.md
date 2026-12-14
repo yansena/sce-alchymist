@@ -45,6 +45,9 @@ enviado, vendas de dias fora do período de algum relatório, e relatório do Va
 
 ## Relatório Excel
 
+Layout corporativo Alchymist Group: logo no cabeçalho, marca d'água (logo clareado, na impressão/PDF e no Resumo), paleta azul-marinho, vinho, dourado e creme, rodapé "Confidencial" e página X de Y. O logo e a paleta ficam em `conciliador/assets` e `conciliador/estilo.py`; para trocar o logo, rode `python tools/gerar_assets.py caminho/do/logo.png`.
+
+
 `Resumo` · `Vendas por dia` (VF × Safra × banco) · `Pagamentos Safra x Banco` · `Extrato` · `Divergências` ·
 `Transações Safra` · `Qualidade dos dados`.
 
@@ -73,11 +76,20 @@ build_exe.bat          # gera dist\conciliador.exe (Windows)
 O GitHub Actions (`.github/workflows/build-windows.yml`) também gera o `.exe`, roda um teste de fumaça com ele e publica
 o artefato `conciliador-windows`.
 
-## Publicar uma nova versão (Release)
+## PRs, labels e releases (automático)
 
-```
-git tag v1.0.1
-git push origin v1.0.1
-```
-O GitHub Actions gera o `.exe`, testa e cria a Release "Conciliador v1.0.1" com o `.zip` e o `conciliador.exe`
-(aba **Releases** do repositório). Sem expiração, ao contrário dos artefatos do Actions.
+- **Todo PR para a `main`** precisa de **responsável** (se faltar, o GitHub Actions atribui ao dono do repositório) e de **uma label de tipo**:
+
+  | Label | Quando usar | Próxima versão |
+  |---|---|---|
+  | `feature` | funcionalidade nova | minor (1.0.1 → 1.1.0) |
+  | `fix` | correção de erro | patch (1.0.1 → 1.0.2) |
+  | `docs` | só documentação | patch |
+  | `chore` | build, infraestrutura, manutenção | patch |
+  | `breaking` | muda algo de forma incompatível | major (1.0.1 → 2.0.0) |
+
+  A verificação "PR válido (responsável e label)" falha sem a label. Para **bloquear o merge** sem ela, ative em
+  *Settings → Branches → Add rule* (`main`) → *Require status checks to pass* → `PR válido (responsável e label)`.
+- **Cada PR mergeado na `main`** publica sozinho uma **Release** (`release.yml`): calcula a versão pela label, roda os testes,
+  gera e testa o `conciliador.exe` no Windows, carimba a versão no executável e anexa à Release o `conciliador.exe` e um `.zip`.
+  Baixe na aba **Releases** do repositório. Push direto na `main` (sem PR) não gera release.

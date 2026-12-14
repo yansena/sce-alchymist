@@ -1,0 +1,69 @@
+name: Release automático (merge na main)
+
+# Cada PR mergeado na main gera uma nova versão: calcula o número pela label do PR,
+# builda e testa o .exe no Windows e publica a Release com o conciliador.exe para download.
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false  # releases em fila, nunca em paralelo (evita número de versão repetido)
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  versao:
+    runs-on: ubuntu-latest
+    outputs:
+      pular: ${{ steps.v.outputs.pular }}
+      versao: ${{ steps.v.outputs.versao }}
+      pr: ${{ steps.v.outputs.pr }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # precisa das tags
+      - name: Descobrir o PR e calcular a próxima versão
+        id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '[.[] | select(.merged_at != null)][0].number // empty')
+          if [ -z "$pr" ]; then
+            echo "Commit $GITHUB_SHA não veio de um PR mergeado: nenhuma release."
+            echo "pular=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr" --jq '[.labels[].name] | join(",")')
+          ultima=$(git tag --list 'v*' --sort=-v:refname | head -n1)
+          versao=$(python3 tools/proxima_versao.py --ultima "$ultima" --labels "$labels")
+          echo "PR #$pr · labels: $labels · última tag: ${ultima:-nenhuma} · nova versão: $versao"
+          echo "pular=false" >> "$GITHUB_OUTPUT"
+          echo "versao=$versao" >> "$GITHUB_OUTPUT"
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: versao
+    if: needs.versao.outputs.pular != 'true'
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      versao: ${{ needs.versao.outputs.versao }}
+
+  publicar:
+    needs: [versao, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: conciliador-windows
+          path: pacote
+      - name: Criar a Release com o .exe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.versao.outputs.versao }}
+          PR: ${{ needs.versao.outputs.pr }}
+        run: |
+          (cd pacote && zip -q "../conciliador-windows-v$V.zip" *)
+          gh release create "v$V" pacote/conciliador.exe "conciliador-windows-v$V.zip" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Conciliador v$V" --generate-notes

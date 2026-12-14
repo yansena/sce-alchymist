@@ -1,0 +1,35 @@
+name: Verificação do PR
+
+# Todo PR para a main precisa ter responsável e uma label de tipo (define o número da próxima release).
+# Sem responsável, o PR é atribuído automaticamente ao dono do repositório.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled, assigned, unassigned]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  pr-valido:
+    name: PR válido (responsável e label)
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ github.event.pull_request.number }}
+          DONO: ${{ github.repository_owner }}
+        run: |
+          R="$GITHUB_REPOSITORY"
+          if [ "$(gh api "repos/$R/issues/$N" --jq '.assignees | length')" = "0" ]; then
+            gh api -X POST "repos/$R/issues/$N/assignees" -f "assignees[]=$DONO" > /dev/null
+            echo "Responsável definido automaticamente: $DONO"
+          fi
+          labels=$(gh api "repos/$R/issues/$N" --jq '[.labels[].name] | join(" ")')
+          for l in feature fix docs chore breaking; do
+            case " $labels " in *" $l "*) echo "Label de tipo: $l  (feature=minor, breaking=major, demais=patch)"; exit 0;; esac
+          done
+          echo "::error::Falta uma label de tipo no PR: feature, fix, docs, chore ou breaking. Ela define o número da release (feature=minor, breaking=major, demais=patch)."
+          exit 1
