@@ -45,7 +45,7 @@ enviado, vendas de dias fora do período de algum relatório, e relatório do Va
 
 ## Relatório Excel
 
-Layout corporativo Alchymist Group: logo no cabeçalho, marca d'água (logo clareado, na impressão/PDF e no Resumo), paleta azul-marinho, vinho, dourado e creme, rodapé "Confidencial" e página X de Y. O logo e a paleta ficam em `conciliador/assets` e `conciliador/estilo.py`; para trocar o logo, rode `python tools/gerar_assets.py caminho/do/logo.png`.
+Layout corporativo Alchymist Group: logo no cabeçalho, marca d'água (logo clareado, na impressão/PDF e no Resumo), paleta azul-marinho, vinho, dourado e creme, rodapé de impressão com página X de Y. O logo e a paleta ficam em `conciliador/assets` e `conciliador/estilo.py`; para trocar o logo, rode `python tools/gerar_assets.py caminho/do/logo.png`.
 
 
 `Resumo` · `Vendas por dia` (VF × Safra × banco) · `Pagamentos Safra x Banco` · `Extrato` · `Divergências` ·

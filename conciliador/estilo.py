@@ -76,7 +76,7 @@ class Tema:
             ws.repeat_rows(linha_cab)
         if self.marca:  # marca d'água: logo clareado no cabeçalho de impressão (aparece no PDF/impressão e no modo Layout de Página)
             ws.set_header("&C&G", {"image_center": self.marca, "margin": 0.3})
-        ws.set_footer(f'&L&"{MONO},Regular"&8{EMPRESA} · Conciliação de vendas · Confidencial&R&"{MONO},Regular"&8Página &P de &N')
+        ws.set_footer(f'&L&"{MONO},Regular"&8{EMPRESA} · Conciliação de vendas&R&"{MONO},Regular"&8Página &P de &N')
 
     # ------------------------------------------------------------------ tabela
     def tabela(self, ws, r0: int, cab: list[str], tipos: str, rows: list[list], larg: dict | None = None) -> int:
