@@ -3,7 +3,7 @@ name: Build conciliador.exe (Windows)
 on:
   push:
     branches-ignore: [main]  # na main quem builda é o release.yml
-    paths: ["conciliador/**", "tests/**", "tools/**", "run_conciliador.py", "requirements*.txt", ".github/workflows/build-windows.yml"]
+    paths: ["conciliador/**", "tests/**", "tools/**", "run_conciliador.py", "run_gui.py", "requirements*.txt", ".github/workflows/build-windows.yml"]
   workflow_dispatch:
   workflow_call:  # chamado pelo release.yml, que informa a versão a carimbar no .exe
     inputs:
@@ -33,50 +33,88 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
       - name: Testes
         run: python -m pytest -q tests
-      - name: Gerar executável
-        run: >
-          python -m PyInstaller --noconfirm --clean --onefile --console --name conciliador
-          --collect-all pdfplumber --collect-all pdfminer --collect-all pypdfium2
-          --add-data "conciliador/assets;conciliador/assets" run_conciliador.py
-      - name: Teste de fumaça do .exe (primeira execução = instalação; dados sintéticos, inclui PDF)
+      - name: Gerar os executáveis (janela e console)
+        shell: pwsh
+        run: |
+          $comum = @('--noconfirm', '--onefile', '--collect-all', 'pdfplumber', '--collect-all', 'pdfminer', '--collect-all', 'pypdfium2',
+                     '--add-data', 'conciliador/assets;conciliador/assets')
+          python -m PyInstaller --clean @comum --console --name conciliador-cli run_conciliador.py
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller (console) falhou" }
+          python -m PyInstaller @comum --windowed --icon conciliador/assets/icone.ico --collect-all tkinterdnd2 --name conciliador run_gui.py
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller (janela) falhou" }
+          Get-ChildItem dist | Format-Table Name, Length
+      - name: Teste de fumaça do console (relatórios, pendências, imagens no .xlsx)
         shell: pwsh
         run: |
           python tests/amostra.py amostra --pdf
-          $ver = (.\dist\conciliador.exe --versao | Out-String).Trim()
-          Write-Host "versão do .exe: $ver"
+          $ver = (.\dist\conciliador-cli.exe --versao | Out-String).Trim()
+          Write-Host "versão do console: $ver"
           if ('${{ inputs.versao }}' -ne '' -and $ver -ne '${{ inputs.versao }}') { throw "versão do .exe ($ver) difere da release (${{ inputs.versao }})" }
-          $base = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Conciliador'
-          $lnk  = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Conciliador.lnk'
-          if (Test-Path $base) { Remove-Item -Recurse -Force $base }
-          if (Test-Path $lnk) { Remove-Item -Force $lnk }
-          # 1ª execução: deve instalar, criar atalho e gravar o relatório em Documentos\Conciliador\Resultados
-          $saida1 = & .\dist\conciliador.exe --opcao todas --sem-pausa amostra\vendas.xls amostra\rec.csv amostra\extrato_asa.pdf amostra\extrato_pix.csv | Out-String
-          Write-Host $saida1
-          if ($LASTEXITCODE -ne 0) { throw "conciliador.exe falhou" }
-          if ($saida1 -notmatch 'Primeira execu') { throw "não detectou a primeira execução" }
-          if (-not (Test-Path "$base\conciliador.exe")) { throw "exe não foi copiado para $base" }
-          if (-not (Test-Path "$base\Resultados"))      { throw "pasta Resultados não foi criada" }
-          if (-not (Test-Path $lnk))                      { throw "atalho não foi criado na Área de Trabalho" }
-          if (-not (Get-ChildItem "$base\Resultados\Conciliacao_todas_*.xlsx")) { throw "relatório não foi gerado em Resultados" }
-          if (-not (Get-ChildItem "$base\Resultados\Pendencias_todas_*.xlsx"))  { throw "arquivo de pendências não foi gerado" }
-          # identidade visual: logo e marca d'água precisam estar embutidos no .xlsx (assets empacotados no .exe)
+          $saida = & .\dist\conciliador-cli.exe --opcao todas --sem-pausa --saida saida amostra\vendas.xls amostra\rec.csv amostra\extrato_asa.pdf amostra\extrato_pix.csv | Out-String
+          Write-Host $saida
+          if ($LASTEXITCODE -ne 0) { throw "conciliador-cli.exe falhou" }
+          if (-not (Get-ChildItem saida\Conciliacao_todas_*.xlsx)) { throw "relatório não foi gerado" }
+          if (-not (Get-ChildItem saida\Pendencias_todas_*.xlsx))  { throw "arquivo de pendências não foi gerado" }
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          foreach ($f in Get-ChildItem "$base\Resultados\*_todas_*.xlsx") {
+          foreach ($f in Get-ChildItem saida\*_todas_*.xlsx) {
             $zip = [System.IO.Compression.ZipFile]::OpenRead($f.FullName)
             $midias = @($zip.Entries | Where-Object { $_.FullName -like 'xl/media/*' }).Count
             $zip.Dispose()
             if ($midias -lt 3) { throw "$($f.Name) sem logo/marca d'agua (midias=$midias)" }
           }
-          # 2ª execução (a cópia instalada): não reinstala
-          $saida2 = & "$base\conciliador.exe" --opcao debito --sem-pausa amostra\vendas.xls amostra\rec.csv amostra\extrato_asa.pdf | Out-String
-          if ($LASTEXITCODE -ne 0) { throw "cópia instalada falhou" }
-          if ($saida2 -match 'Primeira execu') { throw "reinstalou na segunda execução" }
+      - name: Teste da janela (instalação, processamento e prints)
+        shell: pwsh
+        run: |
+          $base = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Conciliador'
+          $lnk  = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Conciliador.lnk'
+          if (Test-Path $base) { Remove-Item -Recurse -Force $base }
+          if (Test-Path $lnk) { Remove-Item -Force $lnk }
+          $amostra = (Resolve-Path amostra).Path
+          $arqs = @("$amostra\vendas.xls", "$amostra\rec.csv", "$amostra\extrato_asa.pdf", "$amostra\extrato_pix.csv")
+          $log1 = Join-Path $PWD 'autoteste1.log'
+          $cap  = Join-Path $PWD 'captura'
+          # 1ª execução: a janela se instala em Documentos\Conciliador, cria o atalho e processa
+          $p = Start-Process -FilePath .\dist\conciliador.exe -Wait -PassThru -ArgumentList (@('--autoteste', $log1, '--captura', $cap, '--opcao', 'todas') + $arqs)
+          Write-Host (Get-Content $log1 -Raw)
+          if ($p.ExitCode -ne 0) { throw "conciliador.exe (janela) falhou: código $($p.ExitCode)" }
+          $texto = Get-Content $log1 -Raw
+          if ($texto -notmatch 'AUTOTESTE OK')        { throw "autoteste não terminou OK" }
+          if ($texto -notmatch 'instalacao=primeira') { throw "não detectou a primeira execução" }
+          if ('${{ inputs.versao }}' -ne '' -and $texto -notmatch 'versao=${{ inputs.versao }} ') { throw "versão da janela difere da release" }
+          if (-not (Test-Path "$base\conciliador.exe")) { throw "exe não foi copiado para $base" }
+          if (-not (Test-Path "$base\Resultados"))      { throw "pasta Resultados não foi criada" }
+          if (-not (Test-Path $lnk))                     { throw "atalho não foi criado na Área de Trabalho" }
+          if (-not (Get-ChildItem "$base\Resultados\Conciliacao_todas_*.xlsx")) { throw "relatório não foi gerado em Resultados" }
+          if (-not (Get-ChildItem "$base\Resultados\Pendencias_todas_*.xlsx"))  { throw "arquivo de pendências não foi gerado" }
+          # 2ª execução, pela cópia instalada: não reinstala
+          $log2 = Join-Path $PWD 'autoteste2.log'
+          $p = Start-Process -FilePath "$base\conciliador.exe" -Wait -PassThru -ArgumentList (@('--autoteste', $log2, '--opcao', 'debito') + $arqs)
+          Write-Host (Get-Content $log2 -Raw)
+          if ($p.ExitCode -ne 0) { throw "cópia instalada falhou: código $($p.ExitCode)" }
+          if ((Get-Content $log2 -Raw) -match 'instalacao=primeira') { throw "reinstalou na segunda execução" }
+      - name: Mostrar os prints da janela no log (só fora de release)
+        if: always() && inputs.versao == ''
+        shell: pwsh
+        run: |
+          foreach ($f in Get-ChildItem captura_*.png -ErrorAction SilentlyContinue) {
+            Write-Host "CAPTURA-BEGIN $($f.Name)"
+            Write-Host ([Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName)))
+            Write-Host "CAPTURA-END"
+          }
       - name: Empacotar
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force pacote | Out-Null
-          Copy-Item dist\conciliador.exe, config.exemplo.json, LEIA-ME.md pacote\
+          Copy-Item dist\conciliador.exe, dist\conciliador-cli.exe, config.exemplo.json, LEIA-ME.md pacote\
       - uses: actions/upload-artifact@v4
         with:
           name: conciliador-windows
           path: pacote/*
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capturas-janela
+          path: |
+            captura_*.png
+            autoteste*.log
+          if-no-files-found: ignore

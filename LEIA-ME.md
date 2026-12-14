@@ -10,23 +10,23 @@ e responde: *a venda foi feita? a operadora processou? o banco recebeu o valor c
 
 ## Como usar
 
-0. **Primeira vez:** dê dois cliques no `conciliador.exe` baixado. Ele se instala sozinho em
-   `Documentos\Conciliador` (com a subpasta `Resultados`), copia a si mesmo para lá e cria o atalho **Conciliador** na
-   Área de Trabalho. Depois disso, use sempre o atalho; o arquivo baixado pode ser apagado. Se baixar uma versão mais nova,
-   é só abri-la uma vez: ela atualiza a cópia instalada (nunca volta para uma versão mais antiga).
-1. Abra o atalho **Conciliador** (ou dê dois cliques em `conciliador.exe`).
-2. Escolha **1 Crédito, 2 Débito, 3 Pix ou 4 Todas**.
-3. **Arraste os arquivos** para a janela do cmd e aperte ENTER. Pode arrastar um por vez ou os três juntos;
-   o programa reconhece cada um pelo conteúdo (a ordem não importa). Para **Pix** (ou "Todas") arraste também o
-   extrato do banco que recebe o Pix — vários extratos são aceitos.
-4. Com os 3 tipos carregados, ENTER para processar. O relatório sai em `Resultados\Conciliacao_<opção>_<data>.xlsx`
-   (em `Documentos\Conciliador`, igual em todos os computadores) e um resumo aparece na tela.
+1. **Primeira vez:** dê dois cliques no `conciliador.exe` baixado. Ele se instala sozinho em `Documentos\Conciliador`
+   (com a subpasta `Resultados`), copia a si mesmo para lá e cria o atalho **Conciliador** na Área de Trabalho. Depois use
+   sempre o atalho; o arquivo baixado pode ser apagado. Ao baixar uma versão mais nova, abra-a uma vez: ela atualiza a cópia
+   instalada (nunca volta para uma versão mais antiga).
+2. Na janela, escolha **Crédito, Débito, Pix ou Todas**.
+3. **Arraste os arquivos** para a janela (ou use "Selecionar…"). Pode soltar um por vez ou todos juntos, em qualquer ordem:
+   o programa reconhece cada um pelo conteúdo. Para **Pix** (ou "Todas") solte também o extrato do banco que recebe o Pix;
+   vários extratos são aceitos.
+4. Com os três tipos carregados, clique em **PROCESSAR CONCILIAÇÃO**. O resultado aparece na janela, com botões para abrir o
+   relatório, o arquivo de pendências e a pasta `Resultados` (em `Documentos\Conciliador`, igual em todos os computadores).
 
-Também funciona sem menu:
+**Versão de console** (`conciliador-cli.exe`, para automação ou quem prefere o cmd):
 ```
-conciliador --opcao debito vendas.xls recebimentos.csv extrato.pdf
+conciliador-cli --opcao debito vendas.xls recebimentos.csv extrato.pdf
 ```
-(`--sem-instalar` roda sem copiar o programa nem criar atalho; `--saida` troca a pasta dos relatórios.)
+Sem argumentos, ela abre um menu e pede para arrastar os arquivos para o cmd. `--saida` troca a pasta dos relatórios.
+O console nunca se instala sozinho.
 
 ## Como o cruzamento funciona
 

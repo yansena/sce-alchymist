@@ -30,11 +30,16 @@ def indicadores(res: E.Resultado) -> dict:
     return stats
 
 
-def _titulo(stats: dict) -> str:
-    esp = sum(s["esperado"] for s in stats.values())
-    ok = sum(s["ok"] for s in stats.values())
-    nl = sum(s["nao_loc"] for s in stats.values())
-    ver = sum(s["sem_extrato"] for s in stats.values())
+def totais(stats: dict) -> dict:
+    """Soma dos indicadores de todas as modalidades processadas."""
+    return {"esp": sum(s["esperado"] for s in stats.values()), "ok": sum(s["ok"] for s in stats.values()),
+            "nl": sum(s["nao_loc"] for s in stats.values()), "ver": sum(s["sem_extrato"] for s in stats.values()),
+            "lotes_ok": sum(s["grupos_ok"] for s in stats.values()), "lotes": sum(s["grupos"] for s in stats.values())}
+
+
+def titulo_resumo(stats: dict) -> str:
+    t = totais(stats)
+    esp, ok, nl, ver = t["esp"], t["ok"], t["nl"], t["ver"]
     if esp <= 0:
         return "Não há recebimentos do Safra para conferir neste período."
     pct = ok / esp * 100
@@ -58,12 +63,8 @@ def gerar(res: E.Resultado, caminho: str, arquivos: dict, extratos: list[Extrato
     wb = xlsxwriter.Workbook(caminho)
     t = Tema(wb, f"Conciliação de vendas — {nome_op}")
     cats = list(res.categorias)
-    esp = sum(s["esperado"] for s in stats.values())
-    ok = sum(s["ok"] for s in stats.values())
-    nl = sum(s["nao_loc"] for s in stats.values())
-    ver = sum(s["sem_extrato"] for s in stats.values())
-    lotes_ok = sum(s["grupos_ok"] for s in stats.values())
-    lotes = sum(s["grupos"] for s in stats.values())
+    tot = totais(stats)
+    esp, ok, nl, ver, lotes_ok, lotes = tot["esp"], tot["ok"], tot["nl"], tot["ver"], tot["lotes_ok"], tot["lotes"]
     cartoes = [
         ("Esperado pelo Safra", brl(esp), "Líquido a receber, conforme o relatório da operadora.", NAVY),
         ("Confirmado no banco", brl(ok), f"{lotes_ok} de {lotes} lotes de pagamento conferem com o extrato.", NAVY),
@@ -87,7 +88,7 @@ def gerar(res: E.Resultado, caminho: str, arquivos: dict, extratos: list[Extrato
         ("Formatos do Varejo Fácil considerados", [(E.NOMES[c], ", ".join(v), "t") for c, v in res.formatos_considerados.items()]),
         ("Outros formatos do Varejo Fácil, que não entram nesta conciliação (total no período)", [(f"{cod} - {nome}", tot, "m") for cod, nome, tot in res.formatos_ignorados]),
     ]
-    t.resumo("Resumo", f"Conciliação de vendas · {nome_op}", meta, _titulo(stats), cartoes, ["Indicador"] + [E.NOMES[c] for c in cats], ind,
+    t.resumo("Resumo", f"Conciliação de vendas · {nome_op}", meta, titulo_resumo(stats), cartoes, ["Indicador"] + [E.NOMES[c] for c in cats], ind,
              "Em resumo", alertas or ["Sem alertas."], blocos,
              "Conciliação = confronto entre as vendas (Varejo Fácil), os recebimentos informados pela operadora (Safra) e os créditos do extrato bancário. "
              "Não é lançamento contábil nem apuração de resultado.")
