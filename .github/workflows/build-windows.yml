@@ -3,8 +3,12 @@ name: Build conciliador.exe (Windows)
 on:
   push:
     branches: ["**"]
+    tags: ["v*"]  # ao criar uma tag v1.2.3, publica também uma Release
     paths: ["conciliador/**", "tests/**", "run_conciliador.py", "requirements*.txt", ".github/workflows/build-windows.yml"]
   workflow_dispatch:
+
+permissions:
+  contents: write  # necessário para criar a Release
 
 jobs:
   build:
@@ -22,20 +26,43 @@ jobs:
         run: >
           python -m PyInstaller --noconfirm --clean --onefile --console --name conciliador
           --collect-all pdfplumber --collect-all pdfminer --collect-all pypdfium2 run_conciliador.py
-      - name: Teste de fumaça do .exe (dados sintéticos, inclui leitura de PDF)
+      - name: Teste de fumaça do .exe (primeira execução = instalação; dados sintéticos, inclui PDF)
         shell: pwsh
         run: |
           python tests/amostra.py amostra --pdf
           .\dist\conciliador.exe --versao
-          .\dist\conciliador.exe --opcao todas --sem-pausa --saida saida `
-            amostra\vendas.xls amostra\rec.csv amostra\extrato_asa.pdf amostra\extrato_pix.csv
+          $base = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Conciliador'
+          $lnk  = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Conciliador.lnk'
+          if (Test-Path $base) { Remove-Item -Recurse -Force $base }
+          if (Test-Path $lnk) { Remove-Item -Force $lnk }
+          # 1ª execução: deve instalar, criar atalho e gravar o relatório em Documentos\Conciliador\Resultados
+          $saida1 = & .\dist\conciliador.exe --opcao todas --sem-pausa amostra\vendas.xls amostra\rec.csv amostra\extrato_asa.pdf amostra\extrato_pix.csv | Out-String
+          Write-Host $saida1
           if ($LASTEXITCODE -ne 0) { throw "conciliador.exe falhou" }
-          if (-not (Get-ChildItem saida\Conciliacao_todas_*.xlsx)) { throw "relatório não foi gerado" }
+          if ($saida1 -notmatch 'Primeira execu') { throw "não detectou a primeira execução" }
+          if (-not (Test-Path "$base\conciliador.exe")) { throw "exe não foi copiado para $base" }
+          if (-not (Test-Path "$base\Resultados"))      { throw "pasta Resultados não foi criada" }
+          if (-not (Test-Path $lnk))                      { throw "atalho não foi criado na Área de Trabalho" }
+          if (-not (Get-ChildItem "$base\Resultados\Conciliacao_todas_*.xlsx")) { throw "relatório não foi gerado em Resultados" }
+          if (-not (Get-ChildItem "$base\Resultados\Pendencias_todas_*.xlsx"))  { throw "arquivo de pendências não foi gerado" }
+          # 2ª execução (a cópia instalada): não reinstala
+          $saida2 = & "$base\conciliador.exe" --opcao debito --sem-pausa amostra\vendas.xls amostra\rec.csv amostra\extrato_asa.pdf | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "cópia instalada falhou" }
+          if ($saida2 -match 'Primeira execu') { throw "reinstalou na segunda execução" }
       - name: Empacotar
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force pacote | Out-Null
           Copy-Item dist\conciliador.exe, config.exemplo.json, LEIA-ME.md pacote\
+      - name: Publicar Release (só em tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Compress-Archive -Path pacote\* -DestinationPath "conciliador-windows-${{ github.ref_name }}.zip"
+          gh release create "${{ github.ref_name }}" "conciliador-windows-${{ github.ref_name }}.zip" pacote\conciliador.exe `
+            --title "Conciliador ${{ github.ref_name }}" --generate-notes
       - uses: actions/upload-artifact@v4
         with:
           name: conciliador-windows

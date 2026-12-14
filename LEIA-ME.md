@@ -10,18 +10,23 @@ e responde: *a venda foi feita? a operadora processou? o banco recebeu o valor c
 
 ## Como usar
 
-1. Dê dois cliques em `conciliador.exe` (ou abra o cmd e rode `conciliador`).
+0. **Primeira vez:** dê dois cliques no `conciliador.exe` baixado. Ele se instala sozinho em
+   `Documentos\Conciliador` (com a subpasta `Resultados`), copia a si mesmo para lá e cria o atalho **Conciliador** na
+   Área de Trabalho. Depois disso, use sempre o atalho; o arquivo baixado pode ser apagado. Se baixar uma versão mais nova,
+   é só abri-la uma vez: ela atualiza a cópia instalada (nunca volta para uma versão mais antiga).
+1. Abra o atalho **Conciliador** (ou dê dois cliques em `conciliador.exe`).
 2. Escolha **1 Crédito, 2 Débito, 3 Pix ou 4 Todas**.
 3. **Arraste os arquivos** para a janela do cmd e aperte ENTER. Pode arrastar um por vez ou os três juntos;
    o programa reconhece cada um pelo conteúdo (a ordem não importa). Para **Pix** (ou "Todas") arraste também o
    extrato do banco que recebe o Pix — vários extratos são aceitos.
 4. Com os 3 tipos carregados, ENTER para processar. O relatório sai em `Resultados\Conciliacao_<opção>_<data>.xlsx`
-   (ao lado do programa) e um resumo aparece na tela.
+   (em `Documentos\Conciliador`, igual em todos os computadores) e um resumo aparece na tela.
 
 Também funciona sem menu:
 ```
 conciliador --opcao debito vendas.xls recebimentos.csv extrato.pdf
 ```
+(`--sem-instalar` roda sem copiar o programa nem criar atalho; `--saida` troca a pasta dos relatórios.)
 
 ## Como o cruzamento funciona
 
@@ -43,9 +48,17 @@ enviado, vendas de dias fora do período de algum relatório, e relatório do Va
 `Resumo` · `Vendas por dia` (VF × Safra × banco) · `Pagamentos Safra x Banco` · `Extrato` · `Divergências` ·
 `Transações Safra` · `Qualidade dos dados`.
 
+## Arquivo de pendências (mais de um dia)
+
+Quando o período tem mais de um dia (de venda ou de pagamento) e algo não fechou, além do relatório o programa gera
+`Resultados\Pendencias_<opção>_<data>.xlsx`, só com o que **não foi conciliado**, para achar o furo:
+`Resumo` · `Por dia de venda` (Varejo Fácil × Safra × banco, com a etapa onde está o furo) · `Por dia de pagamento` ·
+`Vendas não conciliadas` (cada venda do Safra sem pagamento no banco: **FURO** ou *Não verificável* por falta de extrato) ·
+`Créditos sem venda`. Se nada ficou pendente, o arquivo não é gerado.
+
 ## Ajustes (opcional)
 
-Copie `config.exemplo.json` para `config.json` ao lado do `.exe` e altere só o que precisar — por exemplo quais formatos do
+Copie `config.exemplo.json` para `config.json` (na mesma pasta, `Documentos\Conciliador`) e altere só o que precisar — por exemplo quais formatos do
 Varejo Fácil entram em cada modalidade (AMEX, Diners e Hipercard ficam **fora** por padrão: não passam pelo Safra) ou
 o texto que identifica cada tipo de crédito no extrato.
 
@@ -59,3 +72,12 @@ build_exe.bat          # gera dist\conciliador.exe (Windows)
 ```
 O GitHub Actions (`.github/workflows/build-windows.yml`) também gera o `.exe`, roda um teste de fumaça com ele e publica
 o artefato `conciliador-windows`.
+
+## Publicar uma nova versão (Release)
+
+```
+git tag v1.0.1
+git push origin v1.0.1
+```
+O GitHub Actions gera o `.exe`, testa e cria a Release "Conciliador v1.0.1" com o `.zip` e o `conciliador.exe`
+(aba **Releases** do repositório). Sem expiração, ao contrário dos artefatos do Actions.

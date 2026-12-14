@@ -7,7 +7,7 @@ import os
 import re
 import sys
 
-from . import __version__, config, engine as E, report
+from . import __version__, config, engine as E, instalador, pendencias, report
 from .parsers.extrato import eh_extrato, ler_extrato
 from .parsers.safra import eh_safra, faltando, ler_safra, parece_safra
 from .parsers.varejo import eh_varejo, ler_varejo
@@ -184,6 +184,17 @@ def processar(opcao: str, arqs: dict, cfg: dict, saida: str) -> str:
                                         "Extratos": ", ".join(os.path.basename(x) for x in arqs["extratos"])}, extratos)
     resumo_console(res, stats)
     print(c(f"\nRelatório completo: {caminho}", "verde"))
+    if pendencias.multiplos_dias(res):
+        dados = pendencias.coletar(res)
+        if pendencias.tem_pendencia(dados):
+            pend = os.path.join(saida, nome.replace("Conciliacao_", "Pendencias_"))
+            pendencias.gerar(res, pend, dados)
+            furos = sum(1 for v in dados["vendas"] if v[10] == "FURO")
+            print(c(f"Pendências (onde está o furo): {pend}", "amarelo"))
+            print(f"  {len(dados['venda'])} dia(s) de venda com pendência, {furos} venda(s) não localizada(s) no banco, "
+                  f"{len(dados['creditos'])} crédito(s) no banco sem venda.")
+        else:
+            print(c("Período com mais de um dia e nenhuma pendência: nada a exportar.", "verde"))
     return caminho
 
 
@@ -201,10 +212,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--config", help="caminho de um config.json")
     ap.add_argument("--sem-pausa", action="store_true", help="não pergunta nada no final")
     ap.add_argument("--versao", action="store_true")
+    ap.add_argument("--sem-instalar", action="store_true", help="não copia o programa para Documentos\\Conciliador nem cria atalho")
     a = ap.parse_args(argv)
     if a.versao:
         print(__version__)
         return 0
+    inst = {"acao": "ignorada", "msgs": []} if a.sem_instalar else instalador.garantir()
     try:
         cfg = config.carregar(a.config)
     except Exception as e:
@@ -212,6 +225,10 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     print(c(f"\n=== CONCILIADOR DE VENDAS v{__version__} ===", "negrito"))
     print("Varejo Fácil  x  Operadora (Safra)  x  Extrato bancário")
+    for m in inst["msgs"]:
+        print(c(m, "amarelo" if inst["acao"] == "erro" else "verde"))
+    if inst["acao"] == "primeira":
+        print("Nas próximas vezes, abra o programa pelo atalho 'Conciliador' da Área de Trabalho.")
     interativo = not a.sem_pausa
     saida = pasta_saida(a.saida)
     try:

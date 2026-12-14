@@ -1,4 +1,4 @@
-"""Configuração. Para ajustar, crie um 'config.json' ao lado do .exe com apenas as chaves a alterar."""
+"""Configuração. Para ajustar, crie um 'config.json' em Documentos\\Conciliador com apenas as chaves a alterar."""
 from __future__ import annotations
 
 import copy
@@ -31,9 +31,10 @@ PADRAO = {
 
 
 def pasta_app() -> str:
-    if getattr(sys, "frozen", False):
-        return os.path.dirname(sys.executable)
-    return os.getcwd()
+    """Pasta de trabalho (Documentos\\Conciliador no .exe instalado; pasta atual em desenvolvimento)."""
+    from .instalador import pasta_base
+
+    return pasta_base()
 
 
 def carregar(caminho: str | None = None) -> dict:
