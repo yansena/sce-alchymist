@@ -4,12 +4,7 @@ from __future__ import annotations
 import datetime as dt
 from collections import defaultdict
 
-from openpyxl import Workbook
-from openpyxl.styles import Font
-from openpyxl.utils import get_column_letter
-
 from . import engine as E
-from .report import COR_STATUS, _aba_tabela, _largura, _tabela  # noqa: F401
 from .util import brl
 
 NAO_VERIFICAVEL = (E.SEM_EXTRATO, E.FORA)
@@ -90,49 +85,63 @@ def tem_pendencia(dados: dict) -> bool:
 
 
 def gerar(res: E.Resultado, caminho: str, dados: dict | None = None) -> dict:
+    import xlsxwriter
+
+    from . import __version__
+    from .estilo import NAVY, OURO, VINHO, Tema
+
     dados = dados or coletar(res)
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Resumo"
-    ws.cell(1, 1, "Pendências da conciliação — onde está o furo").font = Font(bold=True, size=14)
-    ws.cell(2, 1, f"Gerado em {dt.datetime.now():%d/%m/%Y %H:%M} · modalidade: {'Todas' if res.opcao == 'todas' else E.NOMES[res.opcao]}")
+    nome_op = "Todas as modalidades" if res.opcao == "todas" else E.NOMES[res.opcao]
+    meta = f"Gerado em {dt.datetime.now():%d/%m/%Y %H:%M} · Conciliador v{__version__}"
+    wb = xlsxwriter.Workbook(caminho)
+    t = Tema(wb, f"Pendências da conciliação — {nome_op}")
     furos = [v for v in dados["vendas"] if v[10] == "FURO"]
     nv = [v for v in dados["vendas"] if v[10] != "FURO"]
-    linhas = [
-        ["Dias de venda comparados (Varejo Fácil x Safra)", dados["tot_dias"]],
-        ["  dias com pendência (aba 'Por dia de venda')", len(dados["venda"])],
-        ["Vendas do Safra NÃO localizadas no banco (aba 'Vendas não conciliadas')", len(furos)],
-        ["  valor líquido dessas vendas (R$)", round(sum(v[7] for v in furos), 2)],
-        ["Vendas não verificáveis (conta sem extrato / fora do período do extrato)", len(nv)],
-        ["  valor líquido dessas vendas (R$)", round(sum(v[7] for v in nv), 2)],
-        ["Datas de pagamento com pendência (aba 'Por dia de pagamento')", len(dados["pagto"])],
-        ["Créditos no banco sem registro no Safra (aba 'Créditos sem venda')", len(dados["creditos"])],
-        ["  valor (R$)", round(sum(c[4] for c in dados["creditos"]), 2)],
+    val_furos = sum(v[7] for v in furos)
+    val_nv = sum(v[7] for v in nv)
+    val_cred = sum(c[4] for c in dados["creditos"])
+    if furos:
+        titulo = f"{len(furos)} venda(s) do Safra, {brl(val_furos)}, não foram localizadas no banco."
+    elif nv or dados["creditos"] or dados["venda"]:
+        titulo = "Nenhuma venda deixou de ser paga, mas há pontos a verificar."
+    else:
+        titulo = "Nenhuma pendência encontrada."
+    cartoes = [
+        ("Vendas não localizadas", str(len(furos)), f"{brl(val_furos)} líquidos esperados e não recebidos no banco.", VINHO),
+        ("Não verificáveis", str(len(nv)), f"{brl(val_nv)} em contas sem extrato ou fora do período do extrato.", OURO),
+        ("Dias de venda com pendência", f"{len(dados['venda'])} de {dados['tot_dias']}", "Dias em que Varejo Fácil, Safra e banco não fecham.", NAVY),
+        ("Créditos sem venda", str(len(dados["creditos"])), f"{brl(val_cred)} recebidos no banco sem registro no Safra.", NAVY),
     ]
-    r = _tabela(ws, 4, ["Indicador", "Total"], linhas)
-    for i in (8, 10, 13):
-        ws.cell(i, 2).number_format = '#,##0.00;[Red]-#,##0.00'
-    ws.cell(r + 1, 1, "Como ler").font = Font(bold=True)
-    dicas = ["Por dia de venda: Varejo Fácil x Safra x banco, só os dias com furo, e em que etapa ele está.",
-             "Por dia de pagamento: o que o Safra esperava pagar numa data x o que o banco recebeu.",
-             "Vendas não conciliadas: cada venda do Safra que não achou pagamento no banco. 'FURO' = o banco deveria ter recebido;",
-             "  'Não verificável' = falta o extrato da conta de recebimento (ou a data está fora do extrato) — não é erro, é falta de dado.",
+    ind = [
+        ("Dias de venda comparados (Varejo Fácil × Safra)", [dados["tot_dias"]], "i"),
+        ("   dias com pendência (aba 'Por dia de venda')", [len(dados["venda"])], "i"),
+        ("Datas de pagamento com pendência (aba 'Por dia de pagamento')", [len(dados["pagto"])], "i"),
+        ("Vendas não localizadas no banco (aba 'Vendas não conciliadas')", [len(furos)], "i"),
+        ("   valor líquido (R$)", [val_furos], "m"),
+        ("Vendas não verificáveis", [len(nv)], "i"),
+        ("   valor líquido (R$)", [val_nv], "m"),
+        ("Créditos no banco sem registro no Safra (aba 'Créditos sem venda')", [len(dados["creditos"])], "i"),
+        ("   valor (R$)", [val_cred], "m"),
+    ]
+    dicas = ["Por dia de venda: Varejo Fácil × Safra × banco, só os dias com furo, e a etapa em que ele está.",
+             "Por dia de pagamento: o que o Safra esperava pagar em uma data × o que o banco recebeu.",
+             "Vendas não conciliadas: cada venda do Safra sem pagamento no banco. FURO = o banco deveria ter recebido; "
+             "Não verificável = falta o extrato da conta de recebimento (ou a data está fora do extrato): é falta de dado, não erro.",
              "Créditos sem venda: dinheiro que entrou no banco e o Safra não explica."]
-    for i, t in enumerate(dicas, r + 2):
-        ws.cell(i, 1, t)
-    ws.column_dimensions["A"].width = 95
-    ws.column_dimensions["B"].width = 16
-
-    _aba_tabela(wb, "Por dia de venda",
-                ["Modalidade", "Data da venda", "Varejo Fácil", "Safra (bruto)", "Diferença VF - Safra", "Status venda", "Safra (líquido)",
-                 "Confirmado no banco", "Não confirmado", "A receber (fora do extrato)", "Status pagamento", "Onde está o furo"],
-                sorted(dados["venda"], key=lambda x: (x[1], x[0])), moedas={2, 3, 4, 6, 7, 8, 9}, datas={1}, col_status=5)
-    _aba_tabela(wb, "Por dia de pagamento",
-                ["Modalidade", "Data de pagamento", "Safra esperava (líquido)", "Banco recebeu", "Diferença", "Lotes", "Lotes com pendência",
-                 "Créditos sem registro (R$)", "Onde está o furo"], dados["pagto"], moedas={2, 3, 4, 7}, datas={1})
-    _aba_tabela(wb, "Vendas não conciliadas",
-                ["Modalidade", "Data da venda", "Data de pagamento", "NSU", "Bandeira", "Tipo", "Bruto", "Líquido", "Conta", "Status", "Tipo da pendência",
-                 "Detalhe"], dados["vendas"], moedas={6, 7}, datas={1, 2}, col_status=9)
-    _aba_tabela(wb, "Créditos sem venda", ["Modalidade", "Data", "Hora", "Descrição", "Valor", "Arquivo"], dados["creditos"], moedas={4}, datas={1})
-    wb.save(caminho)
+    t.resumo("Resumo", f"Pendências da conciliação · {nome_op}", meta, titulo, cartoes, ["Indicador", "Total"], ind, "Como ler este arquivo", dicas, [],
+             "Este arquivo lista somente o que não foi conciliado, para localizar onde está a falha da informação entre venda, operadora e banco.",
+             cor_aba=VINHO)
+    t.aba_tabela("Por dia de venda", "Pendências · por dia de venda", "Varejo Fácil × Safra × banco: só os dias com divergência.",
+                 ["Modalidade", "Data da venda", "Varejo Fácil", "Safra (bruto)", "Diferença VF - Safra", "Status venda", "Safra (líquido)",
+                  "Confirmado no banco", "Não confirmado", "A receber (fora do extrato)", "Status pagamento", "Onde está o furo"], "tdmmmsmmmmsn",
+                 sorted(dados["venda"], key=lambda x: (x[1], x[0])), cor_aba=VINHO)
+    t.aba_tabela("Por dia de pagamento", "Pendências · por data de pagamento", "O que o Safra esperava pagar × o que o banco recebeu.",
+                 ["Modalidade", "Data de pagamento", "Safra esperava (líquido)", "Banco recebeu", "Diferença", "Lotes", "Lotes com pendência",
+                  "Créditos sem registro (R$)", "Onde está o furo"], "tdmmmiimn", dados["pagto"], cor_aba=VINHO)
+    t.aba_tabela("Vendas não conciliadas", "Pendências · vendas não conciliadas", "Cada venda do Safra que não encontrou pagamento no banco.",
+                 ["Modalidade", "Data da venda", "Data de pagamento", "NSU", "Bandeira", "Tipo", "Bruto", "Líquido", "Conta", "Status",
+                  "Tipo da pendência", "Detalhe"], "tddtttmmtssn", dados["vendas"], cor_aba=VINHO)
+    t.aba_tabela("Créditos sem venda", "Pendências · créditos no banco sem venda", "Entradas no extrato que o relatório do Safra não explica.",
+                 ["Modalidade", "Data", "Hora", "Descrição", "Valor", "Arquivo"], "tdttmt", dados["creditos"], cor_aba=VINHO)
+    wb.close()
     return dados

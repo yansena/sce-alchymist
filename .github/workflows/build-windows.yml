@@ -25,7 +25,8 @@ jobs:
       - name: Gerar executável
         run: >
           python -m PyInstaller --noconfirm --clean --onefile --console --name conciliador
-          --collect-all pdfplumber --collect-all pdfminer --collect-all pypdfium2 run_conciliador.py
+          --collect-all pdfplumber --collect-all pdfminer --collect-all pypdfium2
+          --add-data "conciliador/assets;conciliador/assets" run_conciliador.py
       - name: Teste de fumaça do .exe (primeira execução = instalação; dados sintéticos, inclui PDF)
         shell: pwsh
         run: |
@@ -45,6 +46,14 @@ jobs:
           if (-not (Test-Path $lnk))                      { throw "atalho não foi criado na Área de Trabalho" }
           if (-not (Get-ChildItem "$base\Resultados\Conciliacao_todas_*.xlsx")) { throw "relatório não foi gerado em Resultados" }
           if (-not (Get-ChildItem "$base\Resultados\Pendencias_todas_*.xlsx"))  { throw "arquivo de pendências não foi gerado" }
+          # identidade visual: logo e marca d'água precisam estar embutidos no .xlsx (assets empacotados no .exe)
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          foreach ($f in Get-ChildItem "$base\Resultados\*_todas_*.xlsx") {
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($f.FullName)
+            $midias = @($zip.Entries | Where-Object { $_.FullName -like 'xl/media/*' }).Count
+            $zip.Dispose()
+            if ($midias -lt 3) { throw "$($f.Name) sem logo/marca d'agua (midias=$midias)" }
+          }
           # 2ª execução (a cópia instalada): não reinstala
           $saida2 = & "$base\conciliador.exe" --opcao debito --sem-pausa amostra\vendas.xls amostra\rec.csv amostra\extrato_asa.pdf | Out-String
           if ($LASTEXITCODE -ne 0) { throw "cópia instalada falhou" }
