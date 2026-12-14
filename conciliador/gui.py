@@ -148,14 +148,14 @@ class App(_Base):
             topo.pack(fill="x")
             tk.Label(card, text=titulo, bg=BRANCO, fg=NAVY, font=(SERIF, 12, "bold"), anchor="w").pack(fill="x", padx=14, pady=(10, 0))
             tk.Label(card, text=dica, bg=BRANCO, fg=MUDO, font=(CORPO, 9), anchor="w").pack(fill="x", padx=14)
-            status = tk.Label(card, text="Aguardando arquivo…", bg=BRANCO, fg=MUDO, font=(CORPO, 10), anchor="nw", justify="left", wraplength=250)
-            status.pack(fill="x", padx=14, pady=(8, 4))
             botoes = tk.Frame(card, bg=BRANCO)
-            botoes.pack(fill="x", padx=14, pady=(0, 12))
+            botoes.pack(side="bottom", fill="x", padx=14, pady=(0, 12))
             Botao(botoes, "Selecionar…", lambda k=chave: self.selecionar(k), cor=CREME, cor_texto=NAVY, hover=FUNDO_ESC,
                   fonte=(CORPO, 9, "bold"), padx=12, pady=5).pack(side="left")
             Botao(botoes, "Remover", lambda k=chave: self.remover(k), cor=BRANCO, cor_texto=VINHO, hover=CREME,
                   fonte=(CORPO, 9), padx=10, pady=5).pack(side="left", padx=(6, 0))
+            status = tk.Label(card, text="Aguardando arquivo…", bg=BRANCO, fg=MUDO, font=(CORPO, 10), anchor="nw", justify="left", wraplength=250)
+            status.pack(fill="both", expand=True, padx=14, pady=(8, 4))
             self.cartoes[chave] = {"frame": card, "topo": topo, "status": status}
         grade.grid_rowconfigure(0, minsize=176)
         self._secao(pai, "3", "Conciliar")
@@ -326,7 +326,7 @@ class App(_Base):
         cartoes = [("Esperado pelo Safra", brl(t["esp"]), f"{t['lotes']} lotes de pagamento", NAVY),
                    ("Confirmado no banco", brl(t["ok"]), f"{t['lotes_ok']} de {t['lotes']} lotes conferem", NAVY),
                    ("Não localizado", brl(t["nl"]), "esperado e sem crédito no banco", VINHO),
-                   ("A verificar", brl(t["ver"]), "sem extrato da conta ou fora do período", OURO)]
+                   ("A verificar", brl(t["ver"]), "sem extrato ou fora do período", OURO)]
         grade = tk.Frame(pai, bg=CREME)
         grade.pack(fill="x")
         for i, (rot, val, leg, cor) in enumerate(cartoes):
@@ -360,7 +360,9 @@ class App(_Base):
         Botao(barra, "ABRIR RELATÓRIO", lambda: self.abrir(s.relatorio)).pack(side="left")
         if s.pendencias:
             Botao(barra, "ABRIR PENDÊNCIAS", lambda: self.abrir(s.pendencias), cor=VINHO, hover="#8E1F30").pack(side="left", padx=(8, 0))
-        Botao(barra, "ABRIR PASTA", lambda: self.abrir(os.path.dirname(s.relatorio)), cor=CREME, cor_texto=NAVY, hover=FUNDO_ESC).pack(side="left", padx=(8, 0))
+        pasta = Botao(barra, "ABRIR PASTA", lambda: self.abrir(os.path.dirname(s.relatorio)), cor=BRANCO, cor_texto=NAVY, hover=FUNDO_ESC)
+        pasta.config(highlightbackground=NAVY, highlightthickness=1)
+        pasta.pack(side="left", padx=(8, 0))
         Botao(barra, "NOVA CONCILIAÇÃO", self.nova, cor=OURO, hover="#A07533").pack(side="right")
 
     def abrir(self, caminho: str):
