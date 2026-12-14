@@ -43,6 +43,14 @@ enviado, vendas de dias fora do período de algum relatório, e relatório do Va
 `Resumo` · `Vendas por dia` (VF × Safra × banco) · `Pagamentos Safra x Banco` · `Extrato` · `Divergências` ·
 `Transações Safra` · `Qualidade dos dados`.
 
+## Arquivo de pendências (mais de um dia)
+
+Quando o período tem mais de um dia (de venda ou de pagamento) e algo não fechou, além do relatório o programa gera
+`Resultados\Pendencias_<opção>_<data>.xlsx`, só com o que **não foi conciliado**, para achar o furo:
+`Resumo` · `Por dia de venda` (Varejo Fácil × Safra × banco, com a etapa onde está o furo) · `Por dia de pagamento` ·
+`Vendas não conciliadas` (cada venda do Safra sem pagamento no banco: **FURO** ou *Não verificável* por falta de extrato) ·
+`Créditos sem venda`. Se nada ficou pendente, o arquivo não é gerado.
+
 ## Ajustes (opcional)
 
 Copie `config.exemplo.json` para `config.json` ao lado do `.exe` e altere só o que precisar — por exemplo quais formatos do
