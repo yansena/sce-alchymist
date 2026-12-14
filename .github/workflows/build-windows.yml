@@ -60,7 +60,7 @@ jobs:
             $zip = [System.IO.Compression.ZipFile]::OpenRead($f.FullName)
             $midias = @($zip.Entries | Where-Object { $_.FullName -like 'xl/media/*' }).Count
             $zip.Dispose()
-            if ($midias -lt 3) { throw "$($f.Name) sem logo/marca d'agua (midias=$midias)" }
+            if ($midias -ne 1) { throw "$($f.Name): esperava só o logo do cabeçalho (midias=$midias)" }
           }
       - name: Teste da janela (instalação, processamento e prints)
         shell: pwsh

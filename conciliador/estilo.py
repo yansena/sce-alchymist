@@ -42,7 +42,7 @@ class Tema:
         self._c: dict = {}
         wb.set_properties({"title": titulo_doc, "author": EMPRESA, "company": EMPRESA, "subject": "Conciliação de vendas",
                            "comments": "Gerado automaticamente pelo Conciliador"})
-        self.logo, self.marca, self.marca_tela = asset("logo.png"), asset("marca_dagua.png"), asset("marca_dagua_tela.png")
+        self.logo = asset("logo.png")
 
     def f(self, **p):
         base = {"font_name": CORPO, "font_size": 10, "font_color": TINTA, "valign": "vcenter"}
@@ -71,11 +71,9 @@ class Tema:
         ws.set_landscape()
         ws.set_paper(9)
         ws.fit_to_pages(1, 0)
-        ws.set_margins(left=0.4, right=0.4, top=1.1, bottom=0.7)
+        ws.set_margins(left=0.4, right=0.4, top=0.7, bottom=0.7)
         if linha_cab is not None:
             ws.repeat_rows(linha_cab)
-        if self.marca:  # marca d'água: logo clareado no cabeçalho de impressão (aparece no PDF/impressão e no modo Layout de Página)
-            ws.set_header("&C&G", {"image_center": self.marca, "margin": 0.3})
         ws.set_footer(f'&L&"{MONO},Regular"&8{EMPRESA} · Conciliação de vendas&R&"{MONO},Regular"&8Página &P de &N')
 
     # ------------------------------------------------------------------ tabela
@@ -139,9 +137,7 @@ class Tema:
         ws.set_column(0, 0, 13)
         ws.set_column(1, 8, 15)
         self.cabecalho(ws, 9, subtitulo, meta, cor_aba)
-        if self.marca_tela:
-            ws.insert_image(11, 3, self.marca_tela, {"x_scale": 0.42, "y_scale": 0.42, "x_offset": 30, "object_position": 3, "decorative": True})
-        ws.set_row(5, 62)
+        ws.set_row(5, max(62, 24 * math.ceil(len(titulo) / 55) + 6))  # manchete em Georgia 17: ~55 caracteres por linha
         ws.merge_range(5, 1, 5, 8, titulo, self.f(font_name=SERIF, font_size=17, bold=True, font_color=NAVY, text_wrap=True, valign="top"))
         # cartões
         for k, (rot, val, leg, cor) in enumerate(cartoes[:4]):
@@ -184,7 +180,7 @@ class Tema:
         ws.merge_range(r, 1, r, 8, topicos_titulo.upper(), self.f(font_name=MONO, font_size=9, bold=True, font_color=NAVY, bottom=2, bottom_color=NAVY))
         for t in topicos:
             r += 1
-            ws.set_row(r, 15 * max(1, math.ceil(len(t) / 105)) + 3)
+            ws.set_row(r, 15 * max(1, math.ceil(len(t) / 120)) + 3)
             ws.merge_range(r, 1, r, 8, "•  " + t, self.f(text_wrap=True, valign="top"))
         # blocos de listas
         for titulo_b, itens in blocos:
