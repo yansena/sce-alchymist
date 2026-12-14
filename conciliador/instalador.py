@@ -123,8 +123,9 @@ def instalar(origem: str, base: str, criar_atalho: Callable[[str, str], str] | N
     return {"acao": "primeira" if primeira else "atualizada", "msgs": msgs, "base": base}
 
 
-def garantir() -> dict:
-    """Chamada na abertura do programa: só age no .exe do Windows."""
-    if not _no_windows_instalavel() or os.environ.get("CONCILIADOR_HOME"):
+def garantir(gui: bool = False) -> dict:
+    """Chamada na abertura da janela (conciliador.exe): só age no .exe do Windows. O console nunca se instala,
+    para não sobrescrever o conciliador.exe da janela."""
+    if not gui or not _no_windows_instalavel() or os.environ.get("CONCILIADOR_HOME"):
         return {"acao": "ignorada", "msgs": [], "base": pasta_base()}
     return instalar(sys.executable, pasta_base(), criar_atalho_windows)

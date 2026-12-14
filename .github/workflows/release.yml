@@ -65,5 +65,5 @@ jobs:
           PR: ${{ needs.versao.outputs.pr }}
         run: |
           (cd pacote && zip -q "../conciliador-windows-v$V.zip" *)
-          gh release create "v$V" pacote/conciliador.exe "conciliador-windows-v$V.zip" \
+          gh release create "v$V" pacote/conciliador.exe pacote/conciliador-cli.exe "conciliador-windows-v$V.zip" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Conciliador v$V" --generate-notes

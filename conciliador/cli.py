@@ -7,11 +7,9 @@ import os
 import re
 import sys
 
-from . import __version__, config, engine as E, instalador, pendencias, report
-from .parsers.extrato import eh_extrato, ler_extrato
-from .parsers.safra import eh_safra, faltando, ler_safra, parece_safra
-from .parsers.varejo import eh_varejo, ler_varejo
-from .util import brl, fmt_data
+from . import __version__, config, engine as E, instalador, servico
+from .servico import detectar_tipo, pasta_saida, separar_caminhos  # noqa: F401  (reexportados: testes e uso externo)
+from .util import brl
 
 OPCOES = {"1": "credito", "2": "debito", "3": "pix", "4": "todas"}
 ROTULO = {"credito": "CRÉDITO", "debito": "DÉBITO", "pix": "PIX", "todas": "TODAS (crédito + débito + pix)"}
@@ -33,26 +31,6 @@ def _ansi() -> None:
 def c(txt: str, cor: str) -> str:
     cores = {"verde": "32", "vermelho": "31", "amarelo": "33", "azul": "36", "negrito": "1"}
     return f"\033[{cores[cor]}m{txt}\033[0m" if _COR else txt
-
-
-def separar_caminhos(entrada: str) -> list[str]:
-    """Texto colado/arrastado no cmd -> lista de caminhos ("a b.csv" "c.pdf" ou c:\\x.csv c:\\y.pdf)."""
-    entrada = entrada.strip().lstrip("&").strip()
-    achados = re.findall(r'"([^"]+)"|\'([^\']+)\'|(\S+)', entrada)
-    return [a or b or d for a, b, d in achados]
-
-
-def detectar_tipo(caminho: str) -> str | None:
-    ext = os.path.splitext(caminho)[1].lower()
-    if ext in (".pdf", ".ofx", ".qfx"):
-        return "extrato"
-    if ext in (".xls", ".xlsx", ".xlsm") and eh_varejo(caminho):
-        return "varejo"
-    if eh_safra(caminho):
-        return "safra"
-    if ext in (".csv", ".txt", ".xls", ".xlsx") and eh_extrato(caminho):
-        return "extrato"
-    return None
 
 
 def escolher_opcao() -> str:
@@ -78,8 +56,7 @@ def coletar(caminhos_iniciais: list[str], direto: bool = False) -> dict:
             t = detectar_tipo(p)
             if t is None:
                 print(c(f"  [X] Não reconheci o arquivo: {os.path.basename(p)}", "vermelho"))
-                if parece_safra(p):
-                    print(c("      Parece o relatório do Safra, mas faltam as colunas: " + ", ".join(faltando(p)), "amarelo"))
+                print(c("      " + servico.motivo_nao_reconhecido(p), "amarelo"))
             elif t == "extrato":
                 if p not in slots["extratos"]:
                     slots["extratos"].append(p)
@@ -152,50 +129,18 @@ def resumo_console(res: E.Resultado, stats: dict) -> None:
             print(c(f"  ! {a}", "amarelo"))
 
 
-def pasta_saida(arg: str | None) -> str:
-    base = arg or os.path.join(config.pasta_app(), "Resultados")
-    try:
-        os.makedirs(base, exist_ok=True)
-        teste = os.path.join(base, ".w")
-        open(teste, "w").close()
-        os.remove(teste)
-        return base
-    except OSError:
-        alt = os.path.join(os.path.expanduser("~"), "Documents", "Conciliador")
-        os.makedirs(alt, exist_ok=True)
-        return alt
-
-
 def processar(opcao: str, arqs: dict, cfg: dict, saida: str) -> str:
     print(c("\nLendo arquivos...", "azul"))
-    vf = ler_varejo(arqs["varejo"])
-    trans = ler_safra(arqs["safra"])
-    extratos = []
-    for p in arqs["extratos"]:
-        e = ler_extrato(p)
-        extratos.append(e)
-        print(f"  Extrato {os.path.basename(p)}: {len(e.lancamentos)} lançamentos, conta {e.conta or '?'}, {fmt_data(e.inicio)} a {fmt_data(e.fim)} [{e.formato}]")
-    print(f"  Varejo Fácil: {len(vf)} linhas | Safra: {len(trans)} transações")
-    print(c("Cruzando dados...", "azul"))
-    res = E.conciliar(opcao, vf, trans, extratos, cfg)
-    nome = f"Conciliacao_{opcao}_{dt.datetime.now():%Y%m%d_%H%M%S}.xlsx"
-    caminho = os.path.join(saida, nome)
-    stats = report.gerar(res, caminho, {"Varejo Fácil": os.path.basename(arqs["varejo"]), "Safra": os.path.basename(arqs["safra"]),
-                                        "Extratos": ", ".join(os.path.basename(x) for x in arqs["extratos"])}, extratos)
-    resumo_console(res, stats)
-    print(c(f"\nRelatório completo: {caminho}", "verde"))
-    if pendencias.multiplos_dias(res):
-        dados = pendencias.coletar(res)
-        if pendencias.tem_pendencia(dados):
-            pend = os.path.join(saida, nome.replace("Conciliacao_", "Pendencias_"))
-            pendencias.gerar(res, pend, dados)
-            furos = sum(1 for v in dados["vendas"] if v[10] == "FURO")
-            print(c(f"Pendências (onde está o furo): {pend}", "amarelo"))
-            print(f"  {len(dados['venda'])} dia(s) de venda com pendência, {furos} venda(s) não localizada(s) no banco, "
-                  f"{len(dados['creditos'])} crédito(s) no banco sem venda.")
-        else:
-            print(c("Período com mais de um dia e nenhuma pendência: nada a exportar.", "verde"))
-    return caminho
+    out = servico.processar(opcao, arqs, cfg, saida, log=lambda m: print("  " + m) if m not in ("Lendo arquivos...", "Concluído.") else None)
+    resumo_console(out.res, out.stats)
+    print(c(f"\nRelatório completo: {out.relatorio}", "verde"))
+    if out.pendencias:
+        print(c(f"Pendências (onde está o furo): {out.pendencias}", "amarelo"))
+        print(f"  {out.pend_dias} dia(s) de venda com pendência, {out.pend_furos} venda(s) não localizada(s) no banco, "
+              f"{out.pend_creditos} crédito(s) no banco sem venda.")
+    elif out.pend_sem_nada:
+        print(c("Período com mais de um dia e nenhuma pendência: nada a exportar.", "verde"))
+    return out.relatorio
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -212,12 +157,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--config", help="caminho de um config.json")
     ap.add_argument("--sem-pausa", action="store_true", help="não pergunta nada no final")
     ap.add_argument("--versao", action="store_true")
-    ap.add_argument("--sem-instalar", action="store_true", help="não copia o programa para Documentos\\Conciliador nem cria atalho")
+    ap.add_argument("--sem-instalar", action="store_true", help="(sem efeito: o console nunca se instala)")
     a = ap.parse_args(argv)
     if a.versao:
         print(__version__)
         return 0
-    inst = {"acao": "ignorada", "msgs": []} if a.sem_instalar else instalador.garantir()
+    inst = {"acao": "ignorada", "msgs": []}  # só a janela (conciliador.exe) se auto-instala
     try:
         cfg = config.carregar(a.config)
     except Exception as e:
@@ -230,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
     if inst["acao"] == "primeira":
         print("Nas próximas vezes, abra o programa pelo atalho 'Conciliador' da Área de Trabalho.")
     interativo = not a.sem_pausa
-    saida = pasta_saida(a.saida)
+    saida = servico.pasta_saida(a.saida)
     try:
         while True:
             opcao = a.opcao or escolher_opcao()

@@ -39,3 +39,15 @@ for y in range(a.height):
             px[x, y] = (r, g, b, 14)  # ~5% de opacidade
 a.save(os.path.join(destino, "marca_dagua_tela.png"), optimize=True)
 print({n: os.path.getsize(os.path.join(destino, n)) for n in os.listdir(destino)}, bbox)
+
+# ícone do aplicativo (.ico com vários tamanhos): logo quadrado, fundo externo transparente
+from PIL import ImageDraw
+
+lado = max(logo.size)
+quad = Image.new("RGBA", (lado, lado), (255, 255, 255, 255))
+quad.paste(logo.convert("RGBA"), ((lado - logo.width) // 2, (lado - logo.height) // 2))
+ImageDraw.floodfill(quad, (0, 0), (255, 255, 255, 0), thresh=24)
+quad = quad.resize((256, 256), Image.LANCZOS)
+quad.save(os.path.join(destino, "icone.ico"), format="ICO", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+quad.resize((64, 64), Image.LANCZOS).save(os.path.join(destino, "icone_janela.png"), optimize=True)
+print("icone.ico", os.path.getsize(os.path.join(destino, "icone.ico")))
