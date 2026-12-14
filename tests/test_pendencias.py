@@ -52,7 +52,7 @@ def test_sem_pendencia_nao_exporta(cenario, tmp_path):
     assert not pendencias.tem_pendencia(d)
 
 
-def test_relatorios_tem_logo_marca_dagua_e_paleta(cenario, tmp_path):
+def test_relatorios_tem_so_o_logo_do_cabecalho_e_a_paleta(cenario, tmp_path):
     import zipfile
 
     from conciliador import report
@@ -61,8 +61,8 @@ def test_relatorios_tem_logo_marca_dagua_e_paleta(cenario, tmp_path):
     report.gerar(r, str(f), {"Varejo Fácil": "v.xls"}, [])
     z = zipfile.ZipFile(f)
     midias = [n for n in z.namelist() if n.startswith("xl/media/")]
-    assert len(midias) >= 3  # logo, marca d'água de impressão e marca d'água de tela
-    assert any("vmlDrawing" in n for n in z.namelist())  # imagem no cabeçalho de impressão (marca d'água)
+    assert len(midias) == 1  # só o logo do cabeçalho: sem marca d'água
+    assert not any("vmlDrawing" in n for n in z.namelist())  # nenhuma imagem no cabeçalho de impressão
     estilos = z.read("xl/styles.xml").decode()
     assert "FF1F3A68" in estilos and "FFB8863F" in estilos  # azul-marinho e dourado do padrão
     wb = openpyxl.load_workbook(f)

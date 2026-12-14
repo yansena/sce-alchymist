@@ -22,24 +22,6 @@ logo = canvas
 l = logo.resize((360, round(logo.height * 360 / logo.width)), Image.LANCZOS)
 l.save(os.path.join(destino, "logo.png"), optimize=True)
 
-# marca d'água para impressão/PDF (cabeçalho do Excel não tem transparência): logo clareado, sobre branco
-w = logo.resize((560, round(logo.height * 560 / logo.width)), Image.LANCZOS)
-claro = Image.blend(w, Image.new("RGB", w.size, "white"), 0.90)
-claro.save(os.path.join(destino, "marca_dagua.png"), optimize=True)
-
-# marca d'água para a tela (PNG com transparência: o texto das células continua visível por baixo)
-a = w.convert("RGBA")
-px = a.load()
-for y in range(a.height):
-    for x in range(a.width):
-        r, g, b, _ = px[x, y]
-        if r > 245 and g > 245 and b > 245:
-            px[x, y] = (255, 255, 255, 0)
-        else:
-            px[x, y] = (r, g, b, 14)  # ~5% de opacidade
-a.save(os.path.join(destino, "marca_dagua_tela.png"), optimize=True)
-print({n: os.path.getsize(os.path.join(destino, n)) for n in os.listdir(destino)}, bbox)
-
 # ícone do aplicativo (.ico com vários tamanhos): logo quadrado, fundo externo transparente
 from PIL import ImageDraw
 
