@@ -176,7 +176,6 @@ class App(_Base):
         rod.pack(fill="x", side="bottom", padx=28, pady=(0, 10))
         tk.Frame(rod, bg=OURO, height=1).pack(fill="x", pady=(0, 6))
         tk.Label(rod, text=f"Conciliador v{__version__}  ·  Resultados em {self.pasta_saida}", bg=CREME, fg=MUDO, font=(MONO, 8), anchor="w").pack(side="left")
-        tk.Label(rod, text="Alchymist Group · Confidencial", bg=CREME, fg=MUDO, font=(MONO, 8)).pack(side="right")
 
     def _dnd_recursivo(self, w):
         """Registra a janela e todos os widgets como alvo de soltar arquivos (o tkdnd só repassa ao pai se ele estiver registrado)."""
