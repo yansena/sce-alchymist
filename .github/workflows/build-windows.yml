@@ -70,11 +70,23 @@ jobs:
         run: |
           # O vendas.xls da amostra é XLSX: o passo anterior já prova que é aceito (openpyxl.DEFUSEDXML True).
           # Controle negativo: com a defusedxml desligada o app deve RECUSAR a planilha (rc != 0 e mensagem).
+          # Recusa (rc != 0) é o resultado esperado: o pwsh do runner usa ErrorActionPreference=Stop e, no 7.4+,
+          # PSNativeCommandUseErrorActionPreference pode transformar rc != 0 / stderr (2>&1) em erro terminante.
+          # Desligamos os dois só em volta da chamada; o passo falha apenas pelos throws explícitos abaixo.
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ErrorActionPreference = 'Continue'
           $env:OPENPYXL_DEFUSEDXML = '0'
           $saida = & .\dist\conciliador-cli.exe --opcao debito --sem-pausa --saida saida_neg amostra\vendas.xls amostra\rec.csv amostra\extrato_asa.pdf 2>&1 | Out-String
+          $rc = $LASTEXITCODE
           Remove-Item Env:OPENPYXL_DEFUSEDXML
-          if ($LASTEXITCODE -eq 0) { throw "exe aceitou XLSX com defusedxml desligada" }
+          $ErrorActionPreference = 'Stop'
+          Write-Host "rc do exe (esperado != 0): $rc"
+          Write-Host "saída do exe:"
+          Write-Host $saida
+          if ($rc -eq 0) { throw "exe aceitou XLSX com defusedxml desligada" }
           if ($saida -notmatch 'defusedxml') { throw "recusa sem a mensagem esperada: $saida" }
+          # o wrapper do pwsh termina com `exit $LASTEXITCODE`; sem isto o rc != 0 esperado vazaria como falha do passo
+          exit 0
       - name: Teste da janela (instalação, processamento e prints)
         shell: pwsh
         env:
