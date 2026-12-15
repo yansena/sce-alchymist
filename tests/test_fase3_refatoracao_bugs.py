@@ -16,11 +16,12 @@ from conciliador.parsers.extrato import _nome_banco
 
 
 # ------------------------------------------------------------------ contrato com a GUI: Sessao.remover_extrato
-def test_remover_extrato_tira_so_aquele_e_limpa_cache(cenario):
+def test_remover_extrato_tira_so_aquele_e_limpa_cache(cenario, monkeypatch):
     s = servico.Sessao()
     for chave in ("vf", "safra", "ext", "ext_pix"):
         assert s.adicionar(cenario[chave]).ok
     a, b = s.extratos
+    monkeypatch.chdir(os.path.dirname(a))  # relpath exige mesmo drive (CI: cwd em D:, tmp em C:)
     s.remover_extrato(os.path.relpath(a))  # caminho relativo/normalizável também vale
     assert s.extratos == [b] and a not in s.resumos and s.pronto
     assert not any(k[0] == a for k in servico._LEITURAS)
