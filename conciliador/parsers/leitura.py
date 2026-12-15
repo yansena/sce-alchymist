@@ -108,6 +108,7 @@ def _ler_abas_xlsx(caminho: str, dados: bytes) -> list[list[tuple]]:
         wb = openpyxl.load_workbook(io.BytesIO(dados), read_only=True, data_only=True)
         try:
             for ws in wb.worksheets:
+                ws.reset_dimensions()  # exports com <dimension ref="A1"> errado: em read_only o openpyxl confiaria nele e leria só 1 célula
                 linhas: list[tuple] = []
                 for n, r in enumerate(ws.iter_rows(values_only=True), start=1):
                     if n > 1_100_000:
