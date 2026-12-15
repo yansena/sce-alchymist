@@ -2,7 +2,7 @@ __pycache__/
 *.pyc
 build/
 dist/
-*.spec
+# os .spec (conciliador.spec e conciliador-cli.spec) são versionados: fonte única do build
 Resultados/
 .pytest_cache/
 # dados reais da empresa nunca vão para o repositório
@@ -11,6 +11,7 @@ Resultados/
 *.csv
 *.xls
 !tests/**
-
-__pycache__/
-*.pyc
+# segredos/ambiente local
+.env*
+# a negação acima reabilita tests/: manter caches ignorados
+tests/**/__pycache__/

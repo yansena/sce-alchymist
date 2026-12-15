@@ -3,7 +3,7 @@ name: Build conciliador.exe (Windows)
 on:
   push:
     branches-ignore: [main]  # na main quem builda é o release.yml
-    paths: ["conciliador/**", "tests/**", "tools/**", "run_conciliador.py", "run_gui.py", "requirements*.txt", ".github/workflows/build-windows.yml"]
+    paths: ["conciliador/**", "tests/**", "tools/**", "run_conciliador.py", "run_gui.py", "requirements*.txt", "requirements*.in", "*.spec", ".github/workflows/build-windows.yml"]
   workflow_dispatch:
   workflow_call:  # chamado pelo release.yml, que informa a versão a carimbar no .exe
     inputs:
@@ -18,29 +18,32 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      VERSAO: ${{ inputs.versao }}  # nunca interpolar inputs direto no script: sempre via env
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Carimbar versão no código (só em release)
         if: inputs.versao != ''
         shell: pwsh
         run: |
-          (Get-Content conciliador/__init__.py -Raw) -replace '__version__ = ".*"', '__version__ = "${{ inputs.versao }}"' | Set-Content conciliador/__init__.py -NoNewline
+          if ($env:VERSAO -notmatch '^\d+\.\d+\.\d+$') { throw "versão inválida: '$env:VERSAO' (esperado X.Y.Z)" }
+          (Get-Content conciliador/__init__.py -Raw) -replace '__version__ = ".*"', "__version__ = `"$env:VERSAO`"" | Set-Content conciliador/__init__.py -NoNewline
           python -c "import conciliador; print('versão carimbada:', conciliador.__version__)"
       - name: Dependências
-        run: python -m pip install -r requirements-dev.txt
+        run: python -m pip install --require-hashes -r requirements-dev.txt
       - name: Testes
         run: python -m pytest -q tests
-      - name: Gerar os executáveis (janela e console)
+      - name: Gerar os executáveis (janela e console) a partir dos .spec
         shell: pwsh
         run: |
-          $comum = @('--noconfirm', '--onefile', '--collect-all', 'pdfplumber', '--collect-all', 'pdfminer', '--collect-all', 'pypdfium2',
-                     '--add-data', 'conciliador/assets;conciliador/assets')
-          python -m PyInstaller --clean @comum --console --name conciliador-cli run_conciliador.py
+          python -m PyInstaller --noconfirm --clean conciliador-cli.spec
           if ($LASTEXITCODE -ne 0) { throw "PyInstaller (console) falhou" }
-          python -m PyInstaller @comum --windowed --icon conciliador/assets/icone.ico --collect-all tkinterdnd2 --name conciliador run_gui.py
+          python -m PyInstaller --noconfirm conciliador.spec
           if ($LASTEXITCODE -ne 0) { throw "PyInstaller (janela) falhou" }
           Get-ChildItem dist | Format-Table Name, Length
       - name: Teste de fumaça do console (relatórios, pendências, imagens no .xlsx)
@@ -49,7 +52,7 @@ jobs:
           python tests/amostra.py amostra --pdf
           $ver = (.\dist\conciliador-cli.exe --versao | Out-String).Trim()
           Write-Host "versão do console: $ver"
-          if ('${{ inputs.versao }}' -ne '' -and $ver -ne '${{ inputs.versao }}') { throw "versão do .exe ($ver) difere da release (${{ inputs.versao }})" }
+          if ($env:VERSAO -ne '' -and $ver -ne $env:VERSAO) { throw "versão do .exe ($ver) difere da release ($env:VERSAO)" }
           $saida = & .\dist\conciliador-cli.exe --opcao todas --sem-pausa --saida saida amostra\vendas.xls amostra\rec.csv amostra\extrato_asa.pdf amostra\extrato_pix.csv | Out-String
           Write-Host $saida
           if ($LASTEXITCODE -ne 0) { throw "conciliador-cli.exe falhou" }
@@ -62,8 +65,20 @@ jobs:
             $zip.Dispose()
             if ($midias -ne 1) { throw "$($f.Name): esperava só o logo do cabeçalho (midias=$midias)" }
           }
+      - name: Teste de segurança do console (defusedxml embutida no .exe)
+        shell: pwsh
+        run: |
+          # O vendas.xls da amostra é XLSX: o passo anterior já prova que é aceito (openpyxl.DEFUSEDXML True).
+          # Controle negativo: com a defusedxml desligada o app deve RECUSAR a planilha (rc != 0 e mensagem).
+          $env:OPENPYXL_DEFUSEDXML = '0'
+          $saida = & .\dist\conciliador-cli.exe --opcao debito --sem-pausa --saida saida_neg amostra\vendas.xls amostra\rec.csv amostra\extrato_asa.pdf 2>&1 | Out-String
+          Remove-Item Env:OPENPYXL_DEFUSEDXML
+          if ($LASTEXITCODE -eq 0) { throw "exe aceitou XLSX com defusedxml desligada" }
+          if ($saida -notmatch 'defusedxml') { throw "recusa sem a mensagem esperada: $saida" }
       - name: Teste da janela (instalação, processamento e prints)
         shell: pwsh
+        env:
+          CONCILIADOR_CI: "1"  # libera --autoteste/--captura no exe; só neste passo, nunca no pacote nem no job inteiro
         run: |
           $base = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Conciliador'
           $lnk  = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Conciliador.lnk'
@@ -80,7 +95,7 @@ jobs:
           $texto = Get-Content $log1 -Raw
           if ($texto -notmatch 'AUTOTESTE OK')        { throw "autoteste não terminou OK" }
           if ($texto -notmatch 'instalacao=primeira') { throw "não detectou a primeira execução" }
-          if ('${{ inputs.versao }}' -ne '' -and $texto -notmatch 'versao=${{ inputs.versao }} ') { throw "versão da janela difere da release" }
+          if ($env:VERSAO -ne '' -and $texto -notmatch ('versao=' + [regex]::Escape($env:VERSAO) + ' ')) { throw "versão da janela difere da release" }
           if (-not (Test-Path "$base\conciliador.exe")) { throw "exe não foi copiado para $base" }
           if (-not (Test-Path "$base\Resultados"))      { throw "pasta Resultados não foi criada" }
           if (-not (Test-Path $lnk))                     { throw "atalho não foi criado na Área de Trabalho" }
@@ -105,12 +120,12 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force pacote | Out-Null
-          Copy-Item dist\conciliador.exe, dist\conciliador-cli.exe, config.exemplo.json, LEIA-ME.md pacote\
-      - uses: actions/upload-artifact@v4
+          Copy-Item dist\conciliador.exe, dist\conciliador-cli.exe, config.exemplo.json, README.md pacote\
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: conciliador-windows
           path: pacote/*
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: capturas-janela

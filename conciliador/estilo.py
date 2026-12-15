@@ -17,7 +17,7 @@ EMPRESA = "Alchymist Group"
 _AZUL, _OURO, _VINHO, _CINZA = ("#DCE6F5", NAVY), ("#F7EBCF", "#7A5314"), ("#F5D7DC", "#8E1F30"), ("#E8E4DC", "#5A5A5A")
 STATUS = {
     "OK": _AZUL,
-    "PAGO EM OUTRA DATA": _OURO, "SÓ NA OPERADORA": _OURO, "SEM REGISTRO NA OPERADORA": _OURO, "RECEBIMENTO ZERADO": _OURO,
+    "PAGO EM OUTRA DATA": _OURO, "SÓ NA OPERADORA": _OURO, "SEM REGISTRO NA OPERADORA": _OURO, "RECEBIMENTO ZERADO": _OURO, "ESTORNO / VALOR NEGATIVO": _OURO,
     "PARCIAL (parte a receber)": _OURO,
     "DIVERGENTE": _VINHO, "SÓ NO VAREJO FÁCIL": _VINHO, "VALOR DIVERGENTE": _VINHO, "NÃO LOCALIZADO NO BANCO": _VINHO,
     "NÃO CONFIRMADO NO BANCO": _VINHO, "FURO": _VINHO,
@@ -189,11 +189,14 @@ class Tema:
             for i, (rot, val, tp) in enumerate(itens):
                 r += 1
                 z = ZEBRA if i % 2 else BRANCO
-                ws.merge_range(r, 1, r, 5, rot, self.f(bg_color=z, bottom=1, bottom_color=LINHA, indent=1, font_size=9))
+                longo = tp != "m" and max(len(str(rot)), len(str(val))) > 38
+                ws.merge_range(r, 1, r, 5, rot, self.f(bg_color=z, bottom=1, bottom_color=LINHA, indent=1, font_size=9, text_wrap=True))
+                if longo:  # textos longos (ex.: expressões regulares dos parâmetros) quebram em linhas
+                    ws.set_row(r, 13 * max(math.ceil(len(str(rot)) / 38), math.ceil(len(str(val)) / 38)) + 4)
                 if tp == "m":
                     ws.merge_range(r, 6, r, 8, float(val), self.f(num_format=MOEDA, bg_color=z, bottom=1, bottom_color=LINHA, font_size=9))
                 else:
-                    ws.merge_range(r, 6, r, 8, val, self.f(bg_color=z, bottom=1, bottom_color=LINHA, font_size=9, align="right"))
+                    ws.merge_range(r, 6, r, 8, val, self.f(bg_color=z, bottom=1, bottom_color=LINHA, font_size=9, align="right", text_wrap=True))
         r += 2
         ws.set_row(r, 30)
         ws.merge_range(r, 1, r, 8, rodape, self.f(font_size=8, italic=True, font_color=MUDO, text_wrap=True, valign="top",

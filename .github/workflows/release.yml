@@ -11,20 +11,23 @@ concurrency:
   cancel-in-progress: false  # releases em fila, nunca em paralelo (evita número de versão repetido)
 
 permissions:
-  contents: write
-  pull-requests: read
+  contents: read  # mínimo no nível do workflow; só o job "publicar" eleva (contents: write)
 
 jobs:
   versao:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       pular: ${{ steps.v.outputs.pular }}
       versao: ${{ steps.v.outputs.versao }}
       pr: ${{ steps.v.outputs.pr }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0  # precisa das tags
+          persist-credentials: false  # só leitura: não precisa dar push
       - name: Descobrir o PR e calcular a próxima versão
         id: v
         env:
@@ -53,17 +56,40 @@ jobs:
   publicar:
     needs: [versao, build]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write       # criar a Release e a tag
+      id-token: write       # assinatura keyless da attestation (Sigstore)
+      attestations: write   # gravar a attestation de proveniência
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: conciliador-windows
           path: pacote
+      - name: Empacotar e gerar SHA256SUMS
+        env:
+          V: ${{ needs.versao.outputs.versao }}
+        run: |
+          if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::versão inválida: $V"; exit 1; fi
+          (cd pacote && zip -q "../conciliador-windows-v$V.zip" *)
+          cp pacote/conciliador.exe pacote/conciliador-cli.exe .
+          sha256sum conciliador.exe conciliador-cli.exe "conciliador-windows-v$V.zip" > SHA256SUMS
+          cat SHA256SUMS
+      # Proveniência: liga cada binário ao commit/workflow que o gerou (verificável com `gh attestation verify`).
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            conciliador.exe
+            conciliador-cli.exe
+            conciliador-windows-v*.zip
+      # PENDÊNCIA: assinatura Authenticode dos .exe. Não há certificado de assinatura de código hoje; sem ele o
+      # Windows SmartScreen/antivírus pode alertar. Quando houver certificado (ou Azure Trusted Signing), adicionar
+      # no job "build" (windows) um passo com signtool ANTES do empacotamento, com o certificado em secret do GitHub.
+      # Até lá, a integridade se verifica por SHA256SUMS e pela attestation acima.
       - name: Criar a Release com o .exe
         env:
           GH_TOKEN: ${{ github.token }}
           V: ${{ needs.versao.outputs.versao }}
           PR: ${{ needs.versao.outputs.pr }}
         run: |
-          (cd pacote && zip -q "../conciliador-windows-v$V.zip" *)
-          gh release create "v$V" pacote/conciliador.exe pacote/conciliador-cli.exe "conciliador-windows-v$V.zip" \
+          gh release create "v$V" conciliador.exe conciliador-cli.exe "conciliador-windows-v$V.zip" SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Conciliador v$V" --generate-notes

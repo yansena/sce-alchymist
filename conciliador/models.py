@@ -52,6 +52,19 @@ class Lancamento:
 
 
 @dataclass
+class LinhaIgnorada:
+    """Linha de um arquivo de entrada que não pôde ser lida (valor/data ilegível). Nunca é descartada em silêncio:
+    vai para o alerta do Resumo, para a aba 'Qualidade dos dados' e para o resumo da CLI/janela."""
+    arquivo: str
+    linha: int
+    motivo: str
+    origem: str = ""  # "Safra", "Varejo Fácil" ou "Extrato"
+
+    def __str__(self) -> str:
+        return f"{self.arquivo}, linha {self.linha}: {self.motivo}"
+
+
+@dataclass
 class Extrato:
     arquivo: str
     banco: str
@@ -60,3 +73,4 @@ class Extrato:
     fim: dt.date | None
     lancamentos: list[Lancamento] = field(default_factory=list)
     formato: str = ""
+    ignoradas: list[LinhaIgnorada] = field(default_factory=list)

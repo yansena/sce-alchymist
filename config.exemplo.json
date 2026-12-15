@@ -1,16 +1,36 @@
 {
   "formatos_vf": {
-    "credito": ["005", "007", "010", "032", "064"],
-    "debito": ["004", "006", "011", "030", "033", "065"],
-    "pix": ["012", "063"]
+    "credito": [
+      "005",
+      "007",
+      "010",
+      "032",
+      "064"
+    ],
+    "debito": [
+      "004",
+      "006",
+      "011",
+      "030",
+      "033",
+      "065"
+    ],
+    "pix": [
+      "012",
+      "063"
+    ]
   },
   "extrato_regex": {
-    "credito": "(liquid|liq\\.?|cart|adquir).*cred",
-    "debito": "(liquid|liq\\.?|cart|adquir).*deb",
+    "credito": "(liquid|liq\\.?|cart|adquir)[^\\n]{0,80}?cred",
+    "debito": "(liquid|liq\\.?|cart|adquir)[^\\n]{0,80}?deb",
     "pix": "\\bpix\\b"
   },
   "tolerancia_venda_dia": 0.05,
   "tolerancia_pagamento": 0.05,
+  "tolerancia_por_transacao": 0.01,
+  "tolerancia_taxa": 0.02,
+  "faixa_divergente": 0.1,
   "janela_dias_pagamento": 5,
+  "lacuna_cobertura_dias": 3,
   "remover_duplicados": true
 }
