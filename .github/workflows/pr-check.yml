@@ -9,13 +9,37 @@ on:
 
 permissions:
   contents: read
-  issues: write
-  pull-requests: write
 
 jobs:
+  auditoria-dependencias:
+    name: Auditoria de dependências (pip-audit)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # pip-audit também é instalado com hashes (requirements-audit.txt). Falha em vulnerabilidade conhecida.
+      - name: Instalar pip-audit
+        run: python -m pip install --require-hashes -r requirements-audit.txt
+      - name: pip-audit (lockfiles de runtime e dev)
+        run: |
+          pip-audit --require-hashes --disable-pip -r requirements.txt
+          pip-audit --require-hashes --disable-pip -r requirements-dev.txt
+
   pr-valido:
     name: PR válido (responsável e label)
     runs-on: ubuntu-latest
+    # Lê o PR/labels e define o responsável (POST /issues/{n}/assignees) sobre um PR:
+    # issues + pull-requests write evitam 403 com o GITHUB_TOKEN.
+    # Sem checkout, então contents não é necessário (permissões não listadas ficam como none).
+    permissions:
+      issues: write
+      pull-requests: write
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}

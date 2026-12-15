@@ -1,0 +1,3 @@
+# Ferramenta de auditoria do pr-check. requirements-audit.txt é GERADO (com hashes):
+#   uv pip compile requirements-audit.in --generate-hashes --python-version 3.12 --python-platform linux -o requirements-audit.txt
+pip-audit>=2.7

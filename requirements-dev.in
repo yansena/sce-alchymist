@@ -1,0 +1,6 @@
+# Dependências de desenvolvimento/build. requirements-dev.txt é GERADO a partir deste (com hashes).
+# Regerar:  uv pip compile requirements-dev.in --generate-hashes --python-version 3.12 --python-platform windows -o requirements-dev.txt
+-r requirements.in
+pytest>=8
+reportlab>=4
+pyinstaller>=6

@@ -1,0 +1,12 @@
+version: 2
+updates:
+  # Atualiza requirements.in / requirements-dev.in: depois de aceitar, regerar os lockfiles com hashes
+  # (comando no cabeçalho de cada .in). O pip-audit do pr-check barra versões vulneráveis.
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly

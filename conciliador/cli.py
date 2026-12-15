@@ -2,30 +2,40 @@
 from __future__ import annotations
 
 import argparse
-import datetime as dt
 import os
-import re
 import sys
 
-from . import __version__, config, engine as E, instalador, servico
-from .servico import detectar_tipo, pasta_saida, separar_caminhos  # noqa: F401  (reexportados: testes e uso externo)
+from . import __version__, config, engine as E, servico
+from .servico import Arquivos as Slots, detectar_tipo, pasta_saida, separar_caminhos  # noqa: F401  (reexportados: testes e uso externo)
 from .util import brl
+
+
+class EntradaIncompleta(Exception):
+    """Faltam arquivos e não há como pedi-los ao usuário (modo direto ou entrada encerrada): sai com erro em vez de ficar em laço."""
+
 
 OPCOES = {"1": "credito", "2": "debito", "3": "pix", "4": "todas"}
 ROTULO = {"credito": "CRÉDITO", "debito": "DÉBITO", "pix": "PIX", "todas": "TODAS (crédito + débito + pix)"}
 _COR = sys.stdout.isatty()
+_VT = 0x0004  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
 
 
 def _ansi() -> None:
+    """Liga as cores ANSI no console do Windows ACRESCENTANDO o bit de terminal virtual ao modo atual (não o sobrescreve)."""
     global _COR
-    if os.name == "nt":
-        try:
-            import ctypes
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
 
-            k = ctypes.windll.kernel32
-            k.SetConsoleMode(k.GetStdHandle(-11), 7)
-        except Exception:
+        k = ctypes.windll.kernel32
+        k.GetStdHandle.restype = ctypes.c_void_p
+        h = k.GetStdHandle(-11)
+        modo = ctypes.c_uint32()
+        if not k.GetConsoleMode(ctypes.c_void_p(h), ctypes.byref(modo)) or not k.SetConsoleMode(ctypes.c_void_p(h), modo.value | _VT):
             _COR = False
+    except Exception:
+        _COR = False
 
 
 def c(txt: str, cor: str) -> str:
@@ -43,42 +53,46 @@ def escolher_opcao() -> str:
         print(c("Opção inválida. Digite 1, 2, 3 ou 4.", "vermelho"))
 
 
-def coletar(caminhos_iniciais: list[str], direto: bool = False) -> dict:
-    slots = {"varejo": None, "safra": None, "extratos": []}
-    nomes = {"varejo": "Relatório de Vendas (Varejo Fácil)", "safra": "Recebimento de Cartões (Safra)", "extratos": "Extrato(s) bancário(s)"}
+def _mostrar_aviso(a: servico.Aviso) -> None:
+    if not a.ok:
+        print(c(f"  [X] {a.texto}", "vermelho"))
+        if a.detalhe:
+            print(c("      " + a.detalhe, "amarelo"))
+        return
+    print(c(f"  [OK] {a.texto}", "verde"))
+    if a.substituiu:
+        print(c(f"      Substituiu o arquivo anterior: {os.path.basename(a.substituiu)}", "amarelo"))
+
+
+def coletar(caminhos_iniciais: list[str], direto: bool = False) -> Slots:
+    """Recebe e classifica os arquivos com servico.Sessao (a mesma regra da janela) e pergunta o que faltar."""
+    sess = servico.Sessao()
 
     def receber(caminhos: list[str]) -> None:
         for p in caminhos:
-            p = os.path.abspath(os.path.expanduser(p))
-            if not os.path.isfile(p):
-                print(c(f"  [X] Arquivo não encontrado: {p}", "vermelho"))
-                continue
-            t = detectar_tipo(p)
-            if t is None:
-                print(c(f"  [X] Não reconheci o arquivo: {os.path.basename(p)}", "vermelho"))
-                print(c("      " + servico.motivo_nao_reconhecido(p), "amarelo"))
-            elif t == "extrato":
-                if p not in slots["extratos"]:
-                    slots["extratos"].append(p)
-                print(c(f"  [OK] Extrato bancário: {os.path.basename(p)}", "verde"))
-            else:
-                slots[t] = p
-                print(c(f"  [OK] {nomes[t]}: {os.path.basename(p)}", "verde"))
+            _mostrar_aviso(sess.adicionar(p))
 
     def painel() -> None:
         print()
-        for k in ("varejo", "safra", "extratos"):
-            v = slots[k]
-            ok = bool(v)
-            val = ", ".join(os.path.basename(x) for x in v) if k == "extratos" else (os.path.basename(v) if v else "aguardando...")
-            print(f"   [{'X' if ok else ' '}] {nomes[k]}: {val}")
+        for k in ("varejo", "safra"):
+            v = getattr(sess, k)
+            val = os.path.basename(v) if v else "aguardando..."
+            print(f" [{'X' if v else ' '}] {servico.NOMES_TIPO[k]}: {val}")
+        val_ext = ", ".join(os.path.basename(x) for x in sess.extratos) if sess.extratos else "aguardando..."
+        print(f"   [{'X' if sess.extratos else ' '}] {servico.NOMES_TIPO['extratos']}: {val_ext}")
+
+    def faltam() -> list[str]:
+        arqs = sess.arquivos()
+        return [servico.NOMES_TIPO[k] for k in ("varejo", "safra", "extratos") if not arqs[k]]
 
     receber(caminhos_iniciais)
-    if direto and slots["varejo"] and slots["safra"] and slots["extratos"]:
-        return slots
+    if direto and not faltam():
+        return sess.arquivos()
+    if direto:  # sem perguntar nada: faltou arquivo -> erro (nunca laço)
+        raise EntradaIncompleta("Faltam arquivos para processar: " + "; ".join(faltam()) + ".")
     while True:
         painel()
-        pronto = slots["varejo"] and slots["safra"] and slots["extratos"]
+        pronto = sess.pronto
         if pronto:
             msg = "\nPressione ENTER para PROCESSAR (ou arraste mais um extrato / digite R para recomeçar): "
         else:
@@ -86,20 +100,18 @@ def coletar(caminhos_iniciais: list[str], direto: bool = False) -> dict:
         try:
             r = input(msg)
         except EOFError:
-            r = ""
+            if pronto:  # entrada encerrada com tudo carregado: processa
+                return sess.arquivos()
+            raise EntradaIncompleta("Faltam arquivos para processar: " + "; ".join(faltam()) + ". A entrada foi encerrada sem recebê-los.") from None
         if not r.strip():
             if pronto:
-                return slots
+                return sess.arquivos()
             print(c("  Ainda faltam arquivos.", "amarelo"))
             continue
         if r.strip().lower() == "r":
-            slots.update(varejo=None, safra=None, extratos=[])
+            sess.limpar()
             continue
         receber(separar_caminhos(r))
-
-
-def _rotulo_status(n: int, total: int) -> str:
-    return f"{n}/{total}"
 
 
 def resumo_console(res: E.Resultado, stats: dict) -> None:
@@ -117,22 +129,36 @@ def resumo_console(res: E.Resultado, stats: dict) -> None:
             print(f"  NÃO localizado no banco      : {c(brl(s['nao_loc']), 'vermelho'):>16}")
         if s["sem_extrato"]:
             print(f"  Sem extrato / fora do período: {c(brl(s['sem_extrato']), 'amarelo'):>16}")
+        est = brl(s["estorno"])  # balde próprio, sempre visível: não é confirmado nem falha
+        print(f"  Estornos / ajustes (negativo): {c(est, 'amarelo') if s['estorno'] else est:>16}   (fora de confirmado e de não localizado)")
         if s["zerado"]:
             print(f"  Recebimento ZERADO (bruto)   : {c(brl(s['zerado']), 'amarelo'):>16}")
         if s["banco_extra"]:
             print(f"  Banco sem registro na operad.: {c(brl(s['banco_extra']), 'amarelo'):>16}   ({s['lanc_extra']} lançamentos)")
         for a in rc.alertas:
             print(c(f"  ! {a}", "amarelo"))
-    if res.alertas:
+    gerais = [a for a in res.alertas if not a.startswith("Configuração:")]  # avisos de config já foram mostrados na abertura
+    if gerais:
         print(c("\n ALERTAS GERAIS", "negrito"))
-        for a in res.alertas:
+        for a in gerais:
             print(c(f"  ! {a}", "amarelo"))
+
+
+def _log_console(m: str) -> None:
+    if m not in ("Lendo arquivos...", "Concluído."):
+        print("  " + m)
 
 
 def processar(opcao: str, arqs: dict, cfg: dict, saida: str) -> str:
     print(c("\nLendo arquivos...", "azul"))
-    out = servico.processar(opcao, arqs, cfg, saida, log=lambda m: print("  " + m) if m not in ("Lendo arquivos...", "Concluído.") else None)
+    out = servico.processar(opcao, arqs, cfg, saida, log=_log_console)
     resumo_console(out.res, out.stats)
+    if out.linhas_ignoradas:
+        print(c(f"\n LINHAS ILEGÍVEIS IGNORADAS: {len(out.linhas_ignoradas)} (não entram na conciliação)", "negrito"))
+        for i in out.linhas_ignoradas[:10]:
+            print(c(f"  ! {i}", "amarelo"))
+        if len(out.linhas_ignoradas) > 10:
+            print(c(f"  ... e mais {len(out.linhas_ignoradas) - 10} (lista completa na aba 'Qualidade dos dados')", "amarelo"))
     print(c(f"\nRelatório completo: {out.relatorio}", "verde"))
     if out.pendencias:
         print(c(f"Pendências (onde está o furo): {out.pendencias}", "amarelo"))
@@ -164,9 +190,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     inst = {"acao": "ignorada", "msgs": []}  # só a janela (conciliador.exe) se auto-instala
     try:
-        cfg = config.carregar(a.config)
-    except Exception as e:
-        print(c(f"config.json inválido: {e}", "vermelho"))
+        cfg = config.carregar(a.config, obrigatorio=bool(a.config))
+    except config.ConfigInvalida as e:
+        print(c(f"Erro: {e}", "vermelho"))
         return 2
     print(c(f"\n=== CONCILIADOR DE VENDAS v{__version__} ===", "negrito"))
     print("Varejo Fácil  x  Operadora (Safra)  x  Extrato bancário")
@@ -174,16 +200,27 @@ def main(argv: list[str] | None = None) -> int:
         print(c(m, "amarelo" if inst["acao"] == "erro" else "verde"))
     if inst["acao"] == "primeira":
         print("Nas próximas vezes, abra o programa pelo atalho 'Conciliador' da Área de Trabalho.")
+    for aviso in cfg.avisos:
+        print(c(f"  ! Configuração: {aviso}", "amarelo"))
     interativo = not a.sem_pausa
-    saida = servico.pasta_saida(a.saida)
+    try:
+        saida = servico.pasta_saida(a.saida)
+    except servico.SaidaInvalida as e:
+        print(c(f"Erro: {e}", "vermelho"))
+        return 2
     try:
         while True:
             opcao = a.opcao or escolher_opcao()
-            arqs = coletar(a.arquivos, direto=a.sem_pausa)
+            try:
+                arqs = coletar(a.arquivos, direto=a.sem_pausa)
+            except EntradaIncompleta as e:
+                print(c(f"\n{e}", "vermelho"))
+                return 2
             try:
                 processar(opcao, arqs, cfg, saida)
             except Exception as e:  # erro de arquivo/layout: mostra e permite tentar de novo
-                print(c(f"\nNão foi possível processar: {e}", "vermelho"))
+                texto = str(e) if isinstance(e, ValueError) else f"Erro inesperado ({type(e).__name__}: {e})"
+                print(c(f"\nNão foi possível processar: {texto}", "vermelho"))
                 if not interativo or a.arquivos:
                     return 1
             if not interativo or a.arquivos or a.opcao:

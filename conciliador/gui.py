@@ -2,8 +2,12 @@
 from __future__ import annotations
 
 import argparse
+import copy
+import logging
+import logging.handlers
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -24,21 +28,67 @@ except Exception:  # pragma: no cover
 
 SERIF, MONO, CORPO = "Georgia", "Consolas", "Segoe UI"
 FUNDO_ESC = "#EAE3D6"
-TONS = {"info": ("#DCE6F5", NAVY), "ok": ("#DCE6F5", NAVY), "erro": ("#F5D7DC", "#8E1F30"), "aviso": ("#F7EBCF", "#7A5314")}
+TONS = {"info": ("#DCE6F5", NAVY), "erro": ("#F5D7DC", "#8E1F30"), "aviso": ("#F7EBCF", "#7A5314")}
 OPCOES = [("credito", "Crédito"), ("debito", "Débito"), ("pix", "Pix"), ("todas", "Todas")]
 CARTOES = [("varejo", "Relatório de Vendas", "Varejo Fácil (.xls / .xlsx)"), ("safra", "Recebimento de Cartões", "Safra (.csv)"),
            ("extratos", "Extrato bancário", "PDF, OFX ou CSV · pode ser mais de um")]
+
+
+_RE_CAMINHO = re.compile(r"[A-Za-z]:[\\/][^\s'\"<>|*?]*")
+_LOG_ERRO = None
+
+
+def _sem_caminhos(texto: str) -> str:
+    """Troca caminhos completos (pasta do usuário, arquivos dele) só pelo nome do arquivo: o log não precisa deles para diagnosticar."""
+    casa = os.path.expanduser("~")
+    if casa and casa != "~":
+        texto = texto.replace(casa, "~")
+    return _RE_CAMINHO.sub(lambda m: re.split(r"[\\/]", m.group(0).rstrip("\\/"))[-1] or "?", texto)
+
+
+def registrar_erro(texto: str) -> None:
+    """Grava em erro.log (rotativo: 1 MB x 3 arquivos) sem caminhos completos. Nunca levanta: log é só diagnóstico."""
+    global _LOG_ERRO
+    try:
+        alvo = os.path.join(config.pasta_app(), "erro.log")
+        if _LOG_ERRO is None or _LOG_ERRO.baseFilename != os.path.abspath(alvo):
+            h = logging.handlers.RotatingFileHandler(alvo, maxBytes=1_000_000, backupCount=3, encoding="utf-8", delay=True)
+            h.setFormatter(logging.Formatter("%(message)s"))
+            _LOG_ERRO = h
+        reg = logging.LogRecord("conciliador", logging.ERROR, "", 0, f"\n--- {time.strftime('%d/%m/%Y %H:%M:%S')} v{__version__}\n{_sem_caminhos(texto)}", None, None)
+        _LOG_ERRO.acquire()
+        try:
+            _LOG_ERRO.emit(reg)
+        finally:
+            _LOG_ERRO.release()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 class Botao(tk.Label):
     """Botão plano com cores da marca (o botão nativo do Windows não aceita cor)."""
 
     def __init__(self, master, texto, comando, cor=NAVY, cor_texto=BRANCO, hover="#2B4C85", fonte=None, padx=18, pady=8):
-        super().__init__(master, text=texto, bg=cor, fg=cor_texto, font=fonte or (MONO, 10, "bold"), padx=padx, pady=pady, cursor="hand2")
+        try:
+            fundo = master.cget("bg")
+        except tk.TclError:
+            fundo = CREME
+        # takefocus + anel de foco: o botão é alcançável por Tab e acionado por Enter/Espaço
+        super().__init__(master, text=texto, bg=cor, fg=cor_texto, font=fonte or (MONO, 10, "bold"), padx=padx, pady=pady, cursor="hand2",
+                         takefocus=1, highlightthickness=2, highlightbackground=fundo, highlightcolor=OURO)
         self.cor, self.cor_texto, self.hover, self.comando, self.ativo = cor, cor_texto, hover, comando, True
         self.bind("<Enter>", lambda e: self.ativo and self.config(bg=self.hover))
         self.bind("<Leave>", lambda e: self.config(bg=self.cor if self.ativo else "#B9B3A8"))
         self.bind("<Button-1>", lambda e: self.ativo and self.comando())
+        self.bind("<Return>", self._acionar)
+        self.bind("<space>", self._acionar)
+        self.bind("<FocusIn>", lambda e: self.ativo and self.config(bg=self.hover))
+        self.bind("<FocusOut>", lambda e: self.config(bg=self.cor if self.ativo else "#B9B3A8"))
+
+    def _acionar(self, _evento=None):
+        if self.ativo:
+            self.comando()
+        return "break"
 
     def estilo(self, cor, cor_texto, hover=None):
         self.cor, self.cor_texto = cor, cor_texto
@@ -47,11 +97,12 @@ class Botao(tk.Label):
 
     def definir_ativo(self, ativo: bool):
         self.ativo = ativo
-        self.config(bg=self.cor if ativo else "#B9B3A8", cursor="hand2" if ativo else "arrow")
+        self.config(bg=self.cor if ativo else "#B9B3A8", cursor="hand2" if ativo else "arrow", takefocus=1 if ativo else 0)
 
 
 class App(_Base):
-    def __init__(self, cfg: dict, inst: dict | None = None, arquivos_iniciais: list[str] | None = None, opcao: str = "todas"):
+    def __init__(self, cfg: dict, inst: dict | None = None, arquivos_iniciais: list[str] | None = None, opcao: str = "todas",
+                 avisos_extra: list[str] | None = None):
         super().__init__()
         self.cfg = cfg
         self.sess = servico.Sessao()
@@ -59,6 +110,10 @@ class App(_Base):
         self.pasta_saida = servico.pasta_saida()
         self.saida: servico.Saida | None = None
         self._rodando = False
+        self._lendo = 0  # lotes de arquivos ainda na fila/em leitura (a Sessao não é thread-safe: um único leitor por vez)
+        self._leituras: queue.Queue = queue.Queue()
+        self._leitor: threading.Thread | None = None
+        self._aviso_fixo, self._nivel_fixo = "", "info"
         self.fila: queue.Queue = queue.Queue()
         self.title("Conciliador de Vendas · Alchymist Group")
         self.configure(bg=CREME)
@@ -88,8 +143,8 @@ class App(_Base):
             self._dnd_recursivo(self)
         else:
             self.aviso("Arrastar e soltar indisponível nesta instalação: use o botão \"Selecionar arquivo…\".", "aviso")
-        for m in (inst or {}).get("msgs", []):
-            self.aviso(m, "erro" if inst.get("acao") == "erro" else "info")
+        self._definir_aviso_fixo(inst or {}, list(getattr(cfg, "avisos", []) or []), list(avisos_extra or []))
+        self.after(100, self._verificar)
         if arquivos_iniciais:
             self.ao_soltar(arquivos_iniciais)
 
@@ -140,6 +195,7 @@ class App(_Base):
         grade = tk.Frame(pai, bg=CREME)
         grade.pack(fill="x")
         self.cartoes = {}
+        self._botoes_edicao: list[Botao] = []  # botões que mexem nos arquivos carregados: travam durante leitura/processamento
         for i, (chave, titulo, dica) in enumerate(CARTOES):
             grade.grid_columnconfigure(i, weight=1, uniform="cartao")
             card = tk.Frame(grade, bg=BRANCO, highlightbackground=LINHA, highlightthickness=1)
@@ -150,13 +206,20 @@ class App(_Base):
             tk.Label(card, text=dica, bg=BRANCO, fg=MUDO, font=(CORPO, 9), anchor="w").pack(fill="x", padx=14)
             botoes = tk.Frame(card, bg=BRANCO)
             botoes.pack(side="bottom", fill="x", padx=14, pady=(0, 12))
-            Botao(botoes, "Selecionar…", lambda k=chave: self.selecionar(k), cor=CREME, cor_texto=NAVY, hover=FUNDO_ESC,
-                  fonte=(CORPO, 9, "bold"), padx=12, pady=5).pack(side="left")
-            Botao(botoes, "Remover", lambda k=chave: self.remover(k), cor=BRANCO, cor_texto=VINHO, hover=CREME,
-                  fonte=(CORPO, 9), padx=10, pady=5).pack(side="left", padx=(6, 0))
+            sel = Botao(botoes, "Selecionar…", self.selecionar, cor=CREME, cor_texto=NAVY, hover=FUNDO_ESC,
+                        fonte=(CORPO, 9, "bold"), padx=12, pady=5)
+            sel.pack(side="left")
+            rem = Botao(botoes, "Remover todos" if chave == "extratos" else "Remover", lambda k=chave: self.remover(k), cor=BRANCO, cor_texto=VINHO, hover=CREME,
+                        fonte=(CORPO, 9), padx=10, pady=5)
+            rem.pack(side="left", padx=(6, 0))
+            self._botoes_edicao += [sel, rem]
             status = tk.Label(card, text="Aguardando arquivo…", bg=BRANCO, fg=MUDO, font=(CORPO, 10), anchor="nw", justify="left", wraplength=250)
             status.pack(fill="both", expand=True, padx=14, pady=(8, 4))
-            self.cartoes[chave] = {"frame": card, "topo": topo, "status": status}
+            lista = None
+            if chave == "extratos":
+                lista = tk.Frame(card, bg=BRANCO)  # um botão "Remover <extrato>" por arquivo carregado (ver atualizar)
+                lista.pack(side="bottom", fill="x", padx=14, pady=(0, 4))
+            self.cartoes[chave] = {"frame": card, "topo": topo, "status": status, "lista": lista}
         grade.grid_rowconfigure(0, minsize=176)
         self._secao(pai, "3", "Conciliar")
         acao = tk.Frame(pai, bg=CREME)
@@ -175,7 +238,30 @@ class App(_Base):
         rod = tk.Frame(self, bg=CREME)
         rod.pack(fill="x", side="bottom", padx=28, pady=(0, 10))
         tk.Frame(rod, bg=OURO, height=1).pack(fill="x", pady=(0, 6))
-        tk.Label(rod, text=f"Conciliador v{__version__}  ·  Resultados em {self.pasta_saida}", bg=CREME, fg=MUDO, font=(MONO, 8), anchor="w").pack(side="left")
+        self.rodape_lbl = tk.Label(rod, bg=CREME, fg=MUDO, font=(MONO, 8), anchor="w")
+        self.rodape_lbl.pack(side="left")
+        self.btn_pasta = Botao(rod, "Alterar pasta dos resultados…", self.escolher_pasta_saida, cor=CREME, cor_texto=NAVY, hover=FUNDO_ESC,
+                               fonte=(CORPO, 8, "bold"), padx=8, pady=2)
+        self.btn_pasta.pack(side="right")
+        self._texto_rodape()
+
+    def _texto_rodape(self):
+        self.rodape_lbl.config(text=f"Conciliador v{__version__}  ·  Resultados em {self.pasta_saida}")
+
+    def escolher_pasta_saida(self):
+        if self._rodando:
+            self.aviso("Aguarde o processamento terminar para alterar a pasta dos resultados.", "aviso")
+            return
+        pasta = filedialog.askdirectory(title="Escolher a pasta dos resultados", initialdir=self.pasta_saida, mustexist=False)
+        if not pasta:
+            return  # cancelou: mantém a pasta atual
+        try:
+            self.pasta_saida = servico.pasta_saida(os.path.normpath(pasta))
+        except servico.SaidaInvalida as e:
+            self.aviso(str(e), "erro")
+            return
+        self._texto_rodape()
+        self._mostrar_aviso_fixo()
 
     def _dnd_recursivo(self, w):
         """Registra a janela e todos os widgets como alvo de soltar arquivos (o tkdnd só repassa ao pai se ele estiver registrado)."""
@@ -191,6 +277,28 @@ class App(_Base):
     def aviso(self, texto: str, nivel: str = "info"):
         bg, fg = TONS[nivel]
         self.aviso_lbl.config(text=("  " + texto) if texto else "", bg=bg if texto else CREME, fg=fg, pady=6 if texto else 0)
+
+    def _definir_aviso_fixo(self, inst: dict, avisos_cfg: list[str], avisos_extra: list[str] | None = None):
+        """Avisos que valem para a sessão inteira (instalação, config.json inválido, flags ignoradas): voltam sempre que o aviso é "limpo"."""
+        partes, nivel = [], "info"
+        for m in inst.get("msgs", []):
+            partes.append(m)
+            if inst.get("acao") == "erro":
+                nivel = "erro"
+        if avisos_cfg:
+            nivel = "erro"
+            partes.append("Problema no config.json (usei o padrão nos itens inválidos):")
+            partes.extend(f"• {m}" for m in avisos_cfg[:5])
+            if len(avisos_cfg) > 5:
+                partes.append(f"• … e mais {len(avisos_cfg) - 5} aviso(s). Corrija o config.json e abra o programa de novo.")
+        for m in avisos_extra or []:
+            partes.append(m)
+            nivel = "erro" if nivel == "erro" else "aviso"
+        self._aviso_fixo, self._nivel_fixo = "\n".join(partes), nivel
+        self._mostrar_aviso_fixo()
+
+    def _mostrar_aviso_fixo(self):
+        self.aviso(self._aviso_fixo, self._nivel_fixo)
 
     def status(self, texto: str):
         self.status_lbl.config(text=texto)
@@ -217,80 +325,180 @@ class App(_Base):
                 ok = bool(p)
             alvo["status"].config(text=texto, fg=NAVY if ok else MUDO)
             alvo["topo"].config(bg=NAVY if ok else OURO)
-        self.btn_proc.definir_ativo(self.sess.pronto and not self._rodando)
+            if chave == "extratos":
+                self._lista_extratos(alvo["lista"], list(self.sess.extratos))
+        self.btn_proc.definir_ativo(self.sess.pronto and not self._rodando and not self._lendo)
+        livre = not (self._rodando or self._lendo)
+        pasta = getattr(self, "btn_pasta", None)  # o rodapé é montado depois da entrada
+        for b in self._botoes_edicao + ([pasta] if pasta else []) + [w for w in self.cartoes["extratos"]["lista"].winfo_children() if isinstance(w, Botao)]:
+            b.definir_ativo(livre)
+        nova = getattr(self, "_btn_nova", None)
+        if nova is not None and nova.winfo_exists():
+            nova.definir_ativo(livre)
+
+    def _lista_extratos(self, quadro: tk.Frame, arqs: list[str]):
+        atuais = getattr(quadro, "_arqs", None)
+        if atuais == arqs:
+            return
+        quadro._arqs = list(arqs)  # type: ignore[attr-defined]
+        for w in quadro.winfo_children():
+            w.destroy()
+        if len(arqs) < 2:
+            return  # com um só extrato, o "Remover todos" já resolve
+        for p in arqs:
+            nome = os.path.basename(p)
+            nome = nome if len(nome) <= 30 else nome[:27] + "…"
+            Botao(quadro, f"✕ Remover {nome}", lambda c=p: self.remover_extrato(c), cor=BRANCO, cor_texto=VINHO, hover=CREME,
+                  fonte=(CORPO, 8), padx=4, pady=1).pack(anchor="w")
+        if DND:
+            self._dnd_recursivo(quadro)
 
     # ------------------------------------------------------------------ arquivos
     def ao_soltar(self, caminhos):
+        """Lê os arquivos numa thread de trabalho (planilhas grandes levam dezenas de segundos): a janela não congela."""
+        caminhos = [p for p in caminhos if not os.path.isdir(p)]
+        if not caminhos:
+            return
+        if self._rodando:
+            self.aviso("Aguarde o processamento terminar antes de carregar novos arquivos.", "aviso")
+            return
+        if self.pag_resultado.winfo_ismapped():  # soltou arquivos na tela de resultado: volta à entrada sem perder o que já está carregado
+            self._mostrar_entrada()
+        self._lendo += 1
         self.config(cursor="watch")
-        self.update_idletasks()
-        erros, oks = [], 0
-        for p in caminhos:
-            if os.path.isdir(p):
-                continue
-            a = self.sess.adicionar(p)
-            if a.ok:
-                oks += 1
-            else:
-                erros.append(f"{a.texto}. {a.detalhe}".strip())
-        self.config(cursor="")
+        self.atualizar()
+        self.aviso("", "info")
+        self.status(f"Lendo {len(caminhos)} arquivo(s)… arquivos grandes podem demorar um pouco.")
+        self.progresso.pack(fill="x", pady=(6, 0))
+        self.progresso.start(12)
+        self._leituras.put(caminhos)
+        if self._leitor is None or not self._leitor.is_alive():
+            self._leitor = threading.Thread(target=self._ler_lotes, daemon=True)
+            self._leitor.start()
+
+    def _ler_lotes(self):
+        """Único leitor: serializa todo acesso de escrita à Sessao (que não é thread-safe), um lote por vez."""
+        while True:
+            caminhos = self._leituras.get()  # bloqueia; a thread é daemon e morre com a janela
+            oks, erros, subs = 0, [], []
+            try:
+                for p in caminhos:
+                    nome = os.path.basename(p)
+                    self.fila.put(("log", f"Lendo {nome}…"))
+                    try:
+                        a = self.sess.adicionar(p)
+                    except BaseException as e:  # noqa: BLE001 — um arquivo ruim não pode travar a fila nem a barra
+                        registrar_erro(traceback.format_exc())
+                        erros.append(f"Não consegui ler {nome}: {e or type(e).__name__}.")
+                        continue
+                    if a.ok:
+                        oks += 1
+                        if a.substituiu:
+                            subs.append(f"{a.texto}. {a.detalhe}".strip())
+                    else:
+                        erros.append(f"{a.texto}. {a.detalhe}".strip())
+            finally:
+                self.fila.put(("leu", oks, erros, subs))
+
+    def _leu(self, oks: int, erros: list[str], substituicoes: list[str] | None = None):
+        self._lendo = max(self._lendo - 1, 0)
+        if not self._lendo:
+            self.config(cursor="")
+            if not self._rodando:
+                self.progresso.stop()
+                self.progresso.pack_forget()
         self.atualizar()
         if erros:
             self.aviso("  |  ".join(erros), "erro")
+            self.status("")
         elif oks:
-            self.aviso("", "info")
+            self._mostrar_aviso_fixo()
+            if substituicoes:  # um novo Varejo/Safra tomou o lugar do anterior: o usuário precisa saber
+                self.aviso("  |  ".join(substituicoes), "aviso")
+            if self._lendo:
+                return
             if self.sess.pronto:
                 self.status("Tudo carregado. Clique em PROCESSAR CONCILIAÇÃO.")
             else:
                 faltam = [n for k, n, _ in CARTOES if not (self.sess.extratos if k == "extratos" else getattr(self.sess, k))]
                 self.status("Faltam: " + ", ".join(faltam))
+        elif not self._lendo:
+            self.status("")
 
-    def selecionar(self, chave: str):
+    def selecionar(self):
         caminhos = filedialog.askopenfilenames(title="Selecionar arquivo", filetypes=[("Arquivos aceitos", "*.xls *.xlsx *.csv *.pdf *.ofx *.txt"), ("Todos", "*.*")])
         if caminhos:
             self.ao_soltar(list(caminhos))
 
+    def _ocupado(self, acao: str = "remover") -> bool:
+        """True (com aviso) enquanto há leitura ou processamento: a Sessao e o cache de leituras não suportam mudar no meio."""
+        if self._rodando:
+            self.aviso(f"Aguarde o processamento terminar para {acao}.", "aviso")
+        elif self._lendo:
+            self.aviso(f"Aguarde a leitura dos arquivos terminar para {acao}.", "aviso")
+        return bool(self._rodando or self._lendo)
+
     def remover(self, chave: str):
+        if self._ocupado():
+            return
         self.sess.remover(chave)
         self.atualizar()
-        self.aviso("", "info")
+        self._mostrar_aviso_fixo()
+
+    def remover_extrato(self, caminho: str):
+        if self._ocupado():
+            return
+        self.sess.remover_extrato(caminho)
+        self.atualizar()
+        self._mostrar_aviso_fixo()
 
     # ------------------------------------------------------------------ processamento
     def processar(self):
-        if not self.sess.pronto or self._rodando:
+        if not self.sess.pronto or self._rodando or self._lendo:
             return
         self._rodando = True
-        self.btn_proc.definir_ativo(False)
+        self.atualizar()
         self.aviso("", "info")
         self.progresso.pack(fill="x", pady=(6, 0))
         self.progresso.start(12)
         self.status("Processando…")
         arqs, opcao = self.sess.arquivos(), self.opcao
 
+        pasta = self.pasta_saida
+
         def trabalho():
+            # SEMPRE entrega um desfecho na fila (finally), mesmo para BaseException: senão a barra ficaria presa para sempre
+            msg = ("erro", "falha interna inesperada", "")
             try:
-                self.fila.put(("ok", servico.processar(opcao, arqs, self.cfg, self.pasta_saida, log=lambda m: self.fila.put(("log", m)))))
-            except Exception as e:  # noqa: BLE001 — qualquer falha vira mensagem na tela
-                self.fila.put(("erro", f"{e}", traceback.format_exc()))
+                msg = ("ok", servico.processar(opcao, arqs, self.cfg, pasta, log=lambda m: self.fila.put(("log", m))))
+            except BaseException as e:  # noqa: BLE001 — qualquer falha vira mensagem na tela
+                msg = ("erro", f"{e or type(e).__name__}", traceback.format_exc())
+            finally:
+                self.fila.put(msg)
 
         threading.Thread(target=trabalho, daemon=True).start()
-        self.after(100, self._verificar)
 
     def _verificar(self):
+        """Laço permanente (100 ms) que entrega à interface o que as threads de trabalho colocaram na fila."""
         try:
             while True:
                 msg = self.fila.get_nowait()
                 if msg[0] == "log":
                     self.status(msg[1])
+                elif msg[0] == "leu":
+                    self._leu(msg[1], msg[2], msg[3] if len(msg) > 3 else [])
                 else:
                     self._terminou(msg)
-                    return
         except queue.Empty:
             pass
+        except Exception:  # noqa: BLE001 — erro ao tratar uma mensagem não pode matar o laço
+            self.report_callback_exception(*sys.exc_info())
         self.after(100, self._verificar)
 
     def _terminou(self, msg):
-        self.progresso.stop()
-        self.progresso.pack_forget()
+        if not self._lendo:
+            self.progresso.stop()
+            self.progresso.pack_forget()
         self._rodando = False
         if msg[0] == "erro":
             self._registrar_erro(msg[2])
@@ -302,14 +510,12 @@ class App(_Base):
         self._montar_resultado(self.saida)
         self.pag_entrada.pack_forget()
         self.pag_resultado.pack(fill="both", expand=True)
+        if DND:
+            self._dnd_recursivo(self.pag_resultado)  # widgets criados depois do construtor também recebem arquivos soltos
         self.atualizar()
 
     def _registrar_erro(self, texto: str):
-        try:
-            with open(os.path.join(config.pasta_app(), "erro.log"), "a", encoding="utf-8") as f:
-                f.write(f"\n--- {time.strftime('%d/%m/%Y %H:%M:%S')} v{__version__}\n{texto}")
-        except OSError:
-            pass
+        registrar_erro(texto)
 
     def report_callback_exception(self, exc, val, tb):  # erros inesperados da interface: registra e mostra, sem fechar o programa
         self._registrar_erro("".join(traceback.format_exception(exc, val, tb)))
@@ -324,8 +530,9 @@ class App(_Base):
         t = s.totais
         cartoes = [("Esperado pelo Safra", brl(t["esp"]), f"{t['lotes']} lotes de pagamento", NAVY),
                    ("Confirmado no banco", brl(t["ok"]), f"{t['lotes_ok']} de {t['lotes']} lotes conferem", NAVY),
-                   ("Não localizado", brl(t["nl"]), "esperado e sem crédito no banco", VINHO),
-                   ("A verificar", brl(t["ver"]), "sem extrato ou fora do período", OURO)]
+                   ("Não localizado", brl(t["nl"]), "sem crédito no banco", VINHO),
+                   ("A verificar", brl(t["ver"]), "sem extrato ou fora do prazo", OURO),
+                   ("Estornos / ajustes", brl(t.get("est", 0.0)), "fora de confirmado e falha", MUDO)]
         grade = tk.Frame(pai, bg=CREME)
         grade.pack(fill="x")
         for i, (rot, val, leg, cor) in enumerate(cartoes):
@@ -362,7 +569,8 @@ class App(_Base):
         pasta = Botao(barra, "ABRIR PASTA", lambda: self.abrir(os.path.dirname(s.relatorio)), cor=BRANCO, cor_texto=NAVY, hover=FUNDO_ESC)
         pasta.config(highlightbackground=NAVY, highlightthickness=1)
         pasta.pack(side="left", padx=(8, 0))
-        Botao(barra, "NOVA CONCILIAÇÃO", self.nova, cor=OURO, hover="#A07533").pack(side="right")
+        self._btn_nova = Botao(barra, "NOVA CONCILIAÇÃO", self.nova, cor=OURO, hover="#A07533")
+        self._btn_nova.pack(side="right")
 
     def abrir(self, caminho: str):
         try:
@@ -371,13 +579,18 @@ class App(_Base):
             self.aviso(f"Não consegui abrir {caminho}: {e}", "erro")
 
     def nova(self):
+        if self._ocupado("iniciar uma nova conciliação"):
+            return
         self.sess.limpar()
         self.saida = None
+        self._mostrar_entrada()
+        self.status("")
+        self._mostrar_aviso_fixo()
+        self.atualizar()
+
+    def _mostrar_entrada(self):
         self.pag_resultado.pack_forget()
         self.pag_entrada.pack(fill="both", expand=True)
-        self.status("")
-        self.aviso("", "info")
-        self.atualizar()
 
     # ------------------------------------------------------------------ autoteste (CI)
     def autoteste(self, arquivos: list[str], log: str, captura: str | None) -> int:
@@ -407,6 +620,11 @@ class App(_Base):
                 reg("instalador: " + m)
             self.update()
             self.ao_soltar(arquivos)
+            limite_leitura = time.time() + 180
+            while self._lendo and time.time() < limite_leitura:
+                self.update()
+                time.sleep(0.05)
+            self.update()
             reg(f"pronto={self.sess.pronto} extratos={len(self.sess.extratos)}")
             if not self.sess.pronto:
                 reg("FALHA: arquivos não reconhecidos: " + self.aviso_lbl.cget("text"))
@@ -452,13 +670,21 @@ def main(argv: list[str] | None = None) -> int:
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except Exception:  # noqa: BLE001
             pass
+    extras: list[str] = []
+    if (a.autoteste or a.captura) and os.environ.get("CONCILIADOR_CI") != "1":
+        # as flags gravam em caminho arbitrário: só valem no ambiente de CI (ID-006)
+        motivo = "--autoteste/--captura são de diagnóstico (CI) e foram ignoradas."
+        if sys.stderr:
+            print(motivo, file=sys.stderr)
+        registrar_erro(motivo)
+        extras.append(motivo)
+        a.autoteste = a.captura = None
     try:
         cfg = config.carregar()
-    except Exception as e:  # noqa: BLE001
-        cfg = config.carregar("/inexistente")
-        print(f"config.json inválido: {e}", file=sys.stderr)
+    except Exception as e:  # noqa: BLE001 — a janela abre mesmo assim, com o padrão, e MOSTRA o problema
+        cfg = config.Config(copy.deepcopy(config.PADRAO), avisos=[f"config.json inválido ({e}); usei as configurações padrão."])
     inst = instalador.garantir(gui=True)
-    app = App(cfg, inst, None if a.autoteste else a.arquivos, a.opcao)
+    app = App(cfg, inst, None if a.autoteste else a.arquivos, a.opcao, avisos_extra=extras)
     if a.autoteste:
         codigo = app.autoteste(a.arquivos, a.autoteste, a.captura)
         app.destroy()
